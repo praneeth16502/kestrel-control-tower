@@ -1,0 +1,13 @@
+# Client data is supplied by the reviewer, never committed (brief section 6)
+data/*.db
+data/csv/
+*.db-journal
+
+# Derived artefacts: rebuilt from source on every `python3 ct.py up`
+var/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.DS_Store
