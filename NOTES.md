@@ -124,6 +124,10 @@ Found while building (numbers from the running system):
     - near-expiry: 28% of batches have expiry beyond shelf life;
     - cold chain: the vendor flag (3/100) and the sensor (21/100) disagree.
   - Regional tables say "serving West outlets", because cross-region warehouses are expected.
+- **D-23 Second-machine run (step 4).** I re-ran the committed code on a different machine: a Linux VM on the developer's Mac, with Python 3.10 instead of 3.13 and no internet, so the GitHub clone and `pip install fastapi` were both refused. Build, scrape, dashboard, ask and freight (via the stand-in) all gave identical numbers. It found two defects, both fixed:
+  1. **A flaky test.** The chaos test relied on random 429s; with 5 pages there was a ~17% chance of none, so "chaos was exercised" failed intermittently (2 of 6 runs). The stand-in now injects a guaranteed 429/503 sequence first. 8/8 passes.
+  2. **Silent logs.** With output redirected to a file, Python block-buffers it, so `ct.py up > log` showed nothing for minutes. stdout and stderr are now line-buffered.
+  Not verifiable here: the pack's own FastAPI server, because no environment I control can install FastAPI. That one check is left for a machine with internet.
 - **D-17 Background sync.** The dashboard opens as soon as the data layer is built. Scrape and freight sync run in the background, and each panel shows its source's freshness ("synced 2 min ago", "unavailable: last good copy from ...").
 
 ## 5. Not built (deliberately)

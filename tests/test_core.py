@@ -128,14 +128,15 @@ class FreightTests(unittest.TestCase):
         self.addCleanup(con.close)
 
     def test_full_walk_with_chaos_publishes_everything_in_rupees(self):
-        srv = fake_partner_api.serve(total=1000, chaos=0.3)
+        srv = fake_partner_api.serve(total=1000, chaos=0.3, forced=(429, 503, 429))  # chaos always exercised
         try:
             c = freight.Client(f"http://127.0.0.1:{srv.server_address[1]}", sleep=lambda s: None, log=lambda *a: None)
             n = freight.run(self.con, client=c, log=lambda *a: None)
         finally:
             srv.shutdown(); srv.server_close()
         self.assertEqual(n, 1000)
-        self.assertGreater(c.stats["429"] + c.stats["503"], 0)  # chaos was actually exercised
+        self.assertGreaterEqual(c.stats["429"], 2)
+        self.assertGreaterEqual(c.stats["503"], 1)
         row = self.con.execute("SELECT base_inr, total_inr FROM f_freight WHERE invoice_id='FI-0000000'").fetchone()
         raw = fake_partner_api.builtin_generator(1000)[1](0)["amount"]
         self.assertAlmostEqual(row[0], raw / 100.0)  # paise -> rupees

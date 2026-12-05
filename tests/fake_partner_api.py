@@ -54,7 +54,9 @@ def pack_generator(server_py):
     return ns["CARRIERS"], ns["_invoice"], ns["TOTAL_INVOICES"]
 
 
-def make_handler(carriers, invoice, total, chaos, slow_first):
+def make_handler(carriers, invoice, total, chaos, slow_first, forced=()):
+    forced = list(forced)  # status codes returned, in order, before random chaos applies (deterministic tests)
+
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -79,6 +81,11 @@ def make_handler(carriers, invoice, total, chaos, slow_first):
             if u.path == "/v1/carriers":
                 return self._json(200, {"data": carriers, "count": len(carriers)})
             if u.path == "/v1/freight_invoices":
+                if forced:
+                    code = forced.pop(0)
+                    if code == 429:
+                        return self._json(429, {"error": "rate_limited"}, {"Retry-After": "1"})
+                    return self._json(code, {"error": "upstream_unavailable"})
                 r = random.random()
                 if r < chaos * 0.74:
                     return self._json(429, {"error": "rate_limited"}, {"Retry-After": "1"})
@@ -103,12 +110,12 @@ def make_handler(carriers, invoice, total, chaos, slow_first):
     return H
 
 
-def serve(port=0, pack_server=None, total=1000, chaos=0.15, slow_first=0.0):
+def serve(port=0, pack_server=None, total=1000, chaos=0.15, slow_first=0.0, forced=()):
     if pack_server:
         carriers, invoice, total = pack_generator(pack_server)
     else:
         carriers, invoice = builtin_generator(total)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(carriers, invoice, total, chaos, slow_first))
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(carriers, invoice, total, chaos, slow_first, forced))
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     return srv

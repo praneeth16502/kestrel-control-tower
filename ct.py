@@ -18,6 +18,10 @@ from pathlib import Path
 if sys.version_info < (3, 9):
     sys.exit("Python 3.9 or newer is required (you have %s)." % sys.version.split()[0])
 
+# Progress lines must appear immediately even when output goes to a file or a pipe (`ct.py up > log`).
+sys.stdout.reconfigure(line_buffering=True)
+sys.stderr.reconfigure(line_buffering=True)
+
 from control_tower import config  # noqa: E402
 
 CHILDREN = []
