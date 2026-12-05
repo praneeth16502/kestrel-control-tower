@@ -452,10 +452,15 @@ class Asker:
             if total_n and len(rows) == total_n:
                 s += " That is every one of them, so this is systemic rather than a few bad performers."
             return s + f" Overall: {tot}."
-        head = "; ".join(f"{i + 1}) {x['label']} {x['display']}" for i, x in enumerate(rows[:5]))
-        lead = {"worst": "worst first", "best": "best first", "value_desc": "largest first"}.get(
-            self._order_used(p, m), "")
-        return f"{m.label} by {M.DIM_LABEL[p['by']].lower()}{scope}, {pl} ({lead}): {head}. Overall: {tot}."
+        order = self._order_used(p, m)
+        word = {"worst": "Worst", "best": "Best", "value_desc": "Largest"}.get(order, "Top")
+        top = rows[0]
+        if m.den is None and not m.composite and m.agg != "median":  # a total: compare the part with the whole
+            share = (top["value"] / r["total"]["value"]) if r["total"] and r["total"]["value"] else None
+            return (f"Largest {M.DIM_LABEL[p['by']].lower()}{scope}, {pl}: {top['label']} at {top['display']}"
+                    + (f", {share:.0%} of {tot} in total." if share is not None else "."))
+        return (f"{word} {M.DIM_LABEL[p['by']].lower()}{scope}, {pl}: {top['label']} at {top['display']}, "
+                f"against {tot} overall.")
 
     def _order_used(self, p, m):
         if p["order"]:
@@ -518,6 +523,7 @@ class Asker:
 
     # ---------------------------------------------------------------- overview
     def _overview(self, p, region):
+        """'Where are we losing money?': a short lead, then one point per issue, most severe first."""
         from .dashboard import Dashboard
         items = Dashboard(self.con, region).attention()
         t = p["text"].lower()
@@ -525,8 +531,9 @@ class Asker:
             items = [i for i in items if i["area"] in ("Money", "Price", "Master data")]
         elif re.search(r"service", t):
             items = [i for i in items if i["area"] in ("Service", "Cold chain")]
-        ans = "Where to look first, ranked by severity: " + " ".join(
-            f"({k + 1}) {i['headline']}." for k, i in enumerate(items[:4]))
+        words = {1: "One thing", 2: "Two things", 3: "Three things", 4: "Four things", 5: "Five things"}
+        ans = (f"{words.get(min(len(items), 5), str(len(items)) + ' things')} to look at, most severe first. " +
+               " ".join(f"{i['headline']}: {i['impact']} {i['impact_note']}." for i in items[:5]))
         return dict(status="ok", question=p["text"], interpretation={"read as": "overview of the biggest issues",
                     "scope": region or "all regions"}, answer=ans, columns=["Area", "Issue", "Detail"],
                     rows=[[i["area"], i["headline"], i["detail"]] for i in items], notes=p["notes"],
@@ -610,18 +617,24 @@ class Asker:
 
         # 1. verdict: how often does a move at least this big happen?
         noise = self._noise(m, f, period)
-        head = (f"{m.label} {scope} {verb} {_pts(abs(delta), m.fmt, signed=False)} "
-                f"({M.fmt(old, m.fmt)} in {prev.label} to {M.fmt(cur, m.fmt)} in {period.label}).")
+        moved = f"{m.label} {scope} {verb} {_pts(abs(delta), m.fmt, signed=False)}"
+        span = f"It went from {M.fmt(old, m.fmt)} ({prev.label}) to {M.fmt(cur, m.fmt)} ({period.label})."
         if noise:
             diffs, gran = noise
             k = sum(1 for d in diffs if (d <= delta if delta < 0 else d >= delta))
             n = len(diffs)
             normal = k / n >= 0.10
-            freq = f"never happened in the last {n} {gran}s" if k == 0 else f"happened in {k} of the last {n} {gran}s"
-            head = (("Within normal swing. " if normal else "Unusual move. ") + head +
-                    f" A {gran}-on-{gran} {'drop' if delta < 0 else 'rise'} at least this big {freq}" + (", so treat what follows as description, not a root cause."
-                                          if normal else ", so it is worth acting on."))
-        lines.append(head)
+            kind = "drop" if delta < 0 else "rise"
+            freq = (f"none this big in the last {n} {gran}s" if k == 0 else
+                    f"one this big happened {'once' if k == 1 else f'{k} times'} in the last {n} {gran}s")
+            if normal:
+                lines.append(f"{moved}, a normal {gran}-to-{gran} {kind}: {freq}.")
+                lines.append(span[:-1] + "; treat the breakdown as description, not a root cause.")
+            else:
+                lines.append(f"{moved}, an unusual {kind}: {freq}.")
+                lines.append(span[:-1] + ", so it is worth acting on.")
+        else:
+            lines.append(f"{moved}. {span}")
         q_low = p["text"].lower()
         asked_down = re.search(r"\b(drop|fall|fell|decline|down|dip|lower|decrease)", q_low)
         asked_up = re.search(r"\b(rise|rose|increase|up|jump|spike|higher|grow)", q_low)

@@ -59,7 +59,10 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 28px 40px; }
 .answer { margin-top: 20px; background: var(--sheet); border: 1px solid var(--rule); border-left: 4px solid var(--turmeric);
           border-radius: 6px; padding: 16px 20px; }
 .answer.unsupported, .answer.unavailable { border-left-color: var(--slate); }
-.answer .lead { font-size: 17px; line-height: 1.55; margin: 0 0 10px; max-width: 78ch; }
+.answer .lead { font-size: 19px; font-weight: 600; line-height: 1.4; margin: 0 0 8px; max-width: 70ch; }
+.points { margin: 0 0 12px; padding-left: 18px; max-width: 76ch; }
+.points li { margin: 3px 0; }
+details summary { cursor: pointer; color: var(--ink); font-weight: 600; }
 .interp { font-size: 13px; color: var(--slate); margin: 0 0 8px; }
 .interp b { font-weight: 600; color: var(--ink); }
 .notes { margin: 6px 0; padding-left: 18px; color: var(--slate); font-size: 13px; }
@@ -75,10 +78,7 @@ details pre { white-space: pre-wrap; background: var(--paper); padding: 8px; bor
 .ledger li.high .sev { background: var(--chilli); }
 .ledger li.medium .sev { background: var(--turmeric); }
 .ledger .what { min-width: 0; }
-.ledger .area { font-size: 13px; color: var(--slate); }
-.ledger .hl { font-weight: 600; font-size: 16px; line-height: 1.35; margin: 1px 0 3px; }
-.ledger .dt { font-size: 13.5px; color: #3d4944; max-width: 70ch; }
-.ledger .act { margin-top: 6px; }
+.ledger .hl { font-weight: 600; font-size: 17px; line-height: 1.3; margin: 2px 0 8px; max-width: 34ch; }
 .ledger .impact { text-align: right; min-width: 7.5ch; align-self: start; }
 .ledger .num { font: 700 34px/1 var(--din); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ledger li.high .num { color: var(--chilli); }

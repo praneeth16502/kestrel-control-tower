@@ -139,6 +139,11 @@ Found while building (numbers from the running system):
   - **Checks:** no sideways scroll at 390px on any tab, and a two-tone focus ring that passes 3:1 contrast.
   - **Evidence charts:** each call-out carries a small chart that proves its claim, and each vital sign has a 12-month trend line. Examples: the East line shows last week below anything in the previous 26 weeks; fill sits flat under a dashed 100% line; WH07 towers over the other warehouses; shelf prices are mostly below MRP with a red tail above it.
   - **Honest scaling:** charts have minimum vertical spans (4 pts for percentages) so an 84-85% wiggle doesn't read as a trend, and no chart where a number says it all.
+  - **Less text (second pass).**
+    - Call-outs are now a short headline, the big number and the chart; the paragraph moved into "Explain this".
+    - Answers lead with one sentence that answers the question, followed by short points. Only the first table shows; the others sit under "More breakdowns". Assumptions and definitions are folded away, but "I read this as..." stays visible because it is the trust feature.
+    - Ranking answers state the one fact that matters instead of re-reading the table.
+  - **Browser test:** 26 interactions (sample and off-script questions, every Explain button, chips, a follow-up, a region switch, an empty submit): all answered, no page errors, no failed requests.
   Spec in `docs/DESIGN.md`.
 - **D-17 Background sync.** The dashboard opens as soon as the data layer is built. Scrape and freight sync run in the background, and each panel shows its source's freshness ("synced 2 min ago", "unavailable: last good copy from ...").
 

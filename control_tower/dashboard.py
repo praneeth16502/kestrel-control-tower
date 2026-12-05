@@ -88,8 +88,7 @@ class Dashboard:
                               "definition": "Freight invoices have not been pulled from the partner API yet."})
                 continue
             cur, a, b = self.v(key, q1), self.v(key, ly), self.v(key, prev)
-            sub = {"otif": f"strict OTIF 0%: no order is ever 100% complete",
-                   "returns_pct": "credit notes are small next to dispatch value"}.get(key)
+            sub = {"otif": "strict OTIF is 0%"}.get(key)
             tiles.append({"metric": key, "label": m.label, "value": M.fmt(cur, m.fmt), "raw": cur, "sub": sub,
                           "spark": _safe(lambda: self._month_spark(key, "last 12 months", last=12)),
                           "vs_ly": _delta(cur, a, m), "vs_prev": _delta(cur, b, m), "better": m.better,
@@ -97,7 +96,8 @@ class Dashboard:
         nex = _safe(lambda: self.q("near_expiry_value", None, q1))
         beyond = self.con.execute("SELECT avg(expiry_beyond_life) FROM f_inventory").fetchone()[0] or 0
         tiles.append({"metric": "near_expiry_value", "label": "Near-expiry stock (end of quarter)",
-                      "sub": f"treat with care: {beyond:.0%} of batches show expiry beyond shelf life",
+                      "sub": "expiry data is unreliable",
+                      "caveat": f"{beyond:.0%} of batches show an expiry date beyond the product's shelf life.",
                       "value": nex["total"]["display"] if nex and nex["total"] else "n/a",
                       "definition": M.METRICS["near_expiry_value"].definition, "better": "low"})
         return {"period": q1.label, "vs_ly": ly.label, "vs_prev": prev.label, "tiles": tiles}
@@ -329,7 +329,7 @@ class Dashboard:
             where = f"in the {name} region" if dim == "region" else f"at {code}"
             ask_where = where + (f" in the {self.region_name} region" if self.region_name and dim != "region" else "")
             items.append({"severity": "high", "area": "Service",
-                          "headline": f"Unusual drop in {word} {where} last week",
+                          "headline": f"{word.capitalize()} fell sharply {where} last week",
                           "impact": f"\u2212{abs(delta) * 100:.1f} pts", "impact_note": "week on week", "kind": "unusual",
                           "spark": spark,
                           "detail": f"{before:.1%} to {after:.1%} ({lw.label}). A weekly drop this big "
@@ -351,7 +351,7 @@ class Dashboard:
         shares = sorted(r["value"] / tot_short for r in reasons)
         if months and whs:
             items.append({"severity": "high", "area": "Service",
-                          "headline": f"Fill is stuck at {min(months):.1%}-{max(months):.1%} and every order line ships short",
+                          "headline": "Every order ships short, and fill hasn't moved in 18 months",
                           "impact": f"{tot_short:,.0f}", "impact_note": f"cases short in {lm.label}", "kind": "systemic",
                           "spark": {**self._month_spark("case_fill", "monthly; dashed line is 100%"), "ymin": 0.7, "ymax": 1.0,
                                     "ref": 1.0, "ref_label": "100%"},
@@ -362,12 +362,12 @@ class Dashboard:
                                     f"{tot_short:,.0f} cases short split evenly across {len(reasons)} reasons "
                                     f"({shares[0]:.0%}-{shares[-1]:.0%} each). This is how orders are promised and "
                                     f"allocated, not one bad site. Strict OTIF is 0%.",
-                          "ask": "why did fill rate drop last month"})
+                          "ask": "case fill by month"})
         nr = self.q("chilled_non_reefer", None, lm)
         if nr["total"]:
             reefer, routes = self.con.execute("SELECT sum(is_reefer), count(*) FROM dim_route").fetchone()
             items.append({"severity": "high", "area": "Cold chain",
-                          "headline": f"{nr['total']['display']} of chilled loads went on non-reefer routes in {lm.label}",
+                          "headline": "Most chilled loads travel without a reefer",
                           "impact": f"{nr['total']['value'] * 100:.0f}%", "impact_note": "chilled loads, no reefer",
                           "kind": "cold", "share": nr["total"]["value"],
                           "spark": self._month_spark("chilled_non_reefer", "monthly"),
@@ -388,8 +388,7 @@ class Dashboard:
                                          sum(temperature_controlled) FROM f_freight WHERE service_date BETWEEN ? AND ?""",
                                       (lq.start.isoformat(), lq.end.isoformat())).fetchone()[0] or 0
                 items.append({"severity": "medium", "area": "Money",
-                              "headline": f"{x['label']} costs {x['display']} freight per case in {lq.label} "
-                                          f"vs {fp['total']['display']} {self.scope_word}",
+                              "headline": f"{x['label'].replace(' DC', '')} pays the most freight per case",
                               "impact": f"\u20b9{x['value']:,.0f}", "impact_note": f"per case vs \u20b9{fp['total']['value']:,.0f}",
                               "kind": "freight",
                               "spark": {"type": "bars", "fmt": "inr_case", "caption": "by warehouse; dashed line is average",
@@ -404,14 +403,14 @@ class Dashboard:
         cn = self.con.execute(f"SELECT count(*), sum(value) FROM f_return WHERE on_cancelled_order=1 AND counted=1 {rf}", rp).fetchone()
         if cn[0]:
             items.append({"severity": "medium", "area": "Money",
-                          "headline": f"{M.inr(cn[1])} of credit notes raised against cancelled orders",
+                          "headline": "Credit notes are being raised on cancelled orders",
                           "impact": M.inr(cn[1]), "impact_note": "credited, nothing delivered", "kind": "credit",
                           "detail": f"{cn[0]:,} approved or pending notes where nothing was delivered. Check before paying out.",
                           "ask": "credit notes on cancelled orders by category"})
         pr = self.con.execute(f"SELECT count(*), sum(above_mrp), sum(below_trade) FROM f_price WHERE product_id IS NOT NULL {rf}", rp).fetchone()
         if pr[0]:
             items.append({"severity": "medium", "area": "Price",
-                          "headline": f"{pr[1]:,} shelf listings above our MRP; {pr[2]:,} below our own trade price",
+                          "headline": "Retailers are pricing our SKUs above MRP",
                           "impact": f"{pr[1]:,}", "impact_note": "shelf prices above MRP", "kind": "price",
                           "spark": self._gap_histogram(rf, rp),
                           "detail": "Above MRP is a compliance issue for the retailer; below trade price suggests diversion or "
@@ -420,7 +419,7 @@ class Dashboard:
         dc = self.q("discontinued", None, lm)
         if dc["total"] and dc["total"]["value"]:
             items.append({"severity": "low", "area": "Master data",
-                          "headline": f"{dc['total']['display']} orders in {lm.label} included discontinued SKUs",
+                          "headline": "Discontinued SKUs are still being ordered",
                           "impact": dc["total"]["display"], "impact_note": f"orders, {lm.label}", "kind": "master",
                           "spark": self._month_spark("discontinued", "monthly", fmt="count"),
                           "detail": "Order capture is not blocking discontinued SKUs (all three source systems).",

@@ -135,7 +135,7 @@ class AgainstData(unittest.TestCase):
         """Step 2: the three answers a reviewer reads closest lead with the verdict and the action."""
         a = ask.Asker(self.con)
         r = a.ask("why did fill rate drop in the West last week")
-        self.assertRegex(r["answer"], r"^(Unusual move|Within normal swing)\.")
+        self.assertRegex(r["answer"].split(":")[0], r"an unusual (drop|rise)|a normal \w+-to-\w+ (drop|rise)")
         self.assertIn("causes Kestrel controls", r["answer"])
         bridge = r["tables"][0]
         total = sum(float(row[-1].split()[0]) for row in bridge["rows"])
@@ -156,7 +156,7 @@ class AgainstData(unittest.TestCase):
         items = dashboard.Dashboard(self.con).attention()
         heads = " | ".join(i["headline"] for i in items)
         self.assertNotIn("has the lowest case fill", heads)       # the old noisy alert is gone
-        self.assertIn("every order line ships short", heads)
+        self.assertIn("Every order ships short", heads)
         for i in items:
             if i["headline"].startswith("Unusual drop"):
                 self.assertRegex(i["detail"], r"(happened once|has not happened) in the previous \d+ weeks")
@@ -166,7 +166,7 @@ class AgainstData(unittest.TestCase):
         a = ask.Asker(self.con)
         r = a.ask("why did on-time delivery drop in the East region last week")
         self.assertNotIn("(none)", r["answer"])
-        m = __import__("re").search(r"fell ([\d.]+) pts \(", r["answer"])
+        m = __import__("re").search(r"fell ([\d.]+) pts", r["answer"])
         total = float(m.group(1))
         for eff in __import__("re").findall(r"([\d.]+) pts of the total move", r["answer"]):
             self.assertGreaterEqual(float(eff), 0.25 * total)

@@ -166,11 +166,11 @@ function renderSources(h) {
 }
 
 function renderAttention(items) {
-  $("#attention").innerHTML = items.map((a) => `<li class="${esc(a.severity)}">
+  $("#attention").innerHTML = items.map((a) => `<li class="${esc(a.severity)}" title="${esc(a.detail)}">
       <span class="sev" aria-hidden="true"></span>
-      <div class="what"><div class="area">${esc(a.area)}${a.severity === "high" ? ", high impact" : ""}</div>
-        <div class="hl">${esc(a.headline)}</div><div class="dt">${esc(a.detail)}</div>
-        <div class="act"><button class="linkbtn" data-ask="${esc(a.ask)}">Explain this</button></div></div>
+      <div class="what"><span class="vh">${a.severity === "high" ? "High impact" : "Watch"}, ${esc(a.area)}: </span>
+        <div class="hl">${esc(a.headline)}</div>
+        <button class="linkbtn" data-ask="${esc(a.ask)}">Explain this</button></div>
       <div class="impact"><span class="num">${esc(a.impact || "")}</span><span class="unit">${esc(a.impact_note || "")}</span>
         ${a.spark ? `<figure class="evidence">${spark(a.spark, 176, 46)}<figcaption>${esc(a.spark.caption)}</figcaption></figure>` : ""}</div>
     </li>`).join("");
@@ -178,7 +178,7 @@ function renderAttention(items) {
 
 function renderBoard(b) {
   $("#board-period").textContent = b.period;
-  $("#board-sub").textContent = `Changes are against ${b.vs_ly}. Kestrel's financial year runs April to March; hover a row for its definition.`;
+  $("#board-sub").textContent = `Changes are against the same quarter last year. Hover a row for its definition.`;
   $("#board").innerHTML = b.tiles.map((t) => {
     const d = t.vs_ly ? `<span class="${t.vs_ly.good === true ? "good" : t.vs_ly.good === false ? "bad" : ""}">${esc(t.vs_ly.text)} vs last year</span>` : "";
     const sub = [d, t.sub ? esc(t.sub) : ""].filter(Boolean).join("; ");
@@ -257,19 +257,30 @@ function interpSentence(i) {
   return `<p class="interp">I read this as ${parts.join(", ")}.</p>`;
 }
 
+function splitSentences(t) {
+  // split on sentence ends, not on decimals ("84.7%") or abbreviations inside numbers
+  return t.split(/(?<=[.!?])\s+(?=[A-Z0-9₹(])/).map((s) => s.trim()).filter(Boolean);
+}
+
 function renderAnswer(r) {
   const el = $("#answer");
   el.hidden = false;
   el.className = "answer " + (r.status || "");
-  let html = `${interpSentence(r.interpretation)}<p class="lead">${esc(r.answer)}</p>`;
-  if (r.notes && r.notes.length) html += `<ul class="notes">${r.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
+  const sentences = splitSentences(r.answer || "");
+  let html = `${interpSentence(r.interpretation)}<p class="lead">${esc(sentences[0] || "")}</p>`;
+  if (sentences.length > 1) html += `<ul class="points">${sentences.slice(1).map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`;
   if (r.chart) html += lineChart(r.chart.points.map((p) => p[0]), [{ name: r.interpretation.metric, values: r.chart.points.map((p) => p[1]) }], r.chart.fmt);
   if (r.rows) html += table(r.columns, r.rows);
-  (r.tables || []).forEach((t) => { html += `<h3>${esc(t.title)}</h3>${table(t.columns, t.rows)}${t.note ? `<p class="note">${esc(t.note)}</p>` : ""}`; });
-  if (r.status === "unsupported") html += `<p class="note">Questions I can answer today cover ${esc((r.metrics || []).join(", "))}.</p>`;
+  const tabs = r.tables || [];
+  if (tabs.length) html += `<h3>${esc(tabs[0].title)}</h3>${table(tabs[0].columns, tabs[0].rows)}`;
+  if (tabs.length > 1) html += `<details><summary>More breakdowns (${tabs.length - 1})</summary>${tabs.slice(1).map((t) =>
+    `<h3>${esc(t.title)}</h3>${table(t.columns, t.rows)}${t.note ? `<p class="note">${esc(t.note)}</p>` : ""}`).join("")}</details>`;
+  if (r.status === "unsupported") html += `<p class="note">I can answer questions about ${esc((r.metrics || []).slice(0, 8).join(", ").toLowerCase())}, and more.</p>`;
   if (r.suggestions && r.suggestions.length) html += `<p class="note">${r.status === "unsupported" ? "Try one of these" : "Follow up"}</p>` +
     `<div class="chips">${r.suggestions.map((s) => `<button class="chip" data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
-  if (r.definition) html += `<details><summary>How this is calculated</summary><p>${esc(r.definition)}</p>${r.caveat ? `<p>${esc(r.caveat)}</p>` : ""}</details>`;
+  const how = (r.notes && r.notes.length ? `<ul class="notes">${r.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : "") +
+    (r.definition ? `<p>${esc(r.definition)}</p>` : "") + (r.caveat ? `<p>${esc(r.caveat)}</p>` : "");
+  if (how) html += `<details><summary>Assumptions and definition</summary>${how}</details>`;
   if (r.sql) html += `<details><summary>The query behind it</summary><pre>${esc(r.sql)}</pre></details>`;
   el.innerHTML = html;
 }
