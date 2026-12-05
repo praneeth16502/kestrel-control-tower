@@ -55,6 +55,19 @@ OVERVIEW_RE = re.compile(r"losing (?:money|service)|leak\w*|where (?:are|is) (?:
                          r"what should i (?:look at|worry about|know)|overview|summary|how are we doing|"
                          r"what'?s (?:wrong|going on)|anything (?:wrong|i should know)|biggest (?:problems?|issues?|risks?)")
 PRICE_METRICS = ("price_gap", "above_mrp", "below_trade")
+CUSTOMER_REASON = "SH05_CUSTOMER_REFUSED"
+REASON_NAMES = {"SH01_STOCKOUT": "stockouts", "SH02_DAMAGE": "damage", "SH03_VEHICLE_CAP": "vehicle capacity",
+                "SH04_EXPIRY_RISK": "expiry-risk holds", "SH05_CUSTOMER_REFUSED": "customer refusals"}
+
+
+def period_phrase(period, as_of):
+    """A phrase the parser reads back as the same period (for suggested follow-ups)."""
+    if period.label == P.last_week(as_of).label:
+        return "last week"
+    if period.label == P.last_month(as_of).label:
+        return "last month"
+    return period.start.strftime("%B %Y") if period.days() <= 31 else "last quarter"
+
 WHY_RE = re.compile(r"\b(why|what (?:drove|caused|explains|is driving|happened)|explain|reason for|root cause)\b")
 EXAMPLES = [
     "Which five outlets had the lowest case fill rate last month?",
@@ -368,9 +381,33 @@ class Asker:
                                                 "value_desc" if m.better == "low" else "worst", 1))
                 row.append(f"{sub['rows'][0]['label']} ({sub['rows'][0]['display']})" if sub["rows"] else "-")
         answer = self._narrate(p, m, r, period)
+        if m.key == "otif":
+            answer, cols, rows = self._otif_story(p, r, period, cols, rows, answer)
         return dict(status="ok", question=p["text"], interpretation=self._interp(p, m, period),
                     answer=answer, columns=cols, rows=rows, notes=notes, definition=m.definition,
                     caveat=m.caveat, sql=r["sql"], chart=self._chart(r))
+
+    def _otif_story(self, p, r, period, cols, rows, answer):
+        """OTIF is ~0 everywhere; say why, and show what each component contributes."""
+        parts = {}
+        for k in ("otif_on_time", "in_full", "otif_at_90"):
+            q = self.engine.query(M.Query(k, p["by"], p["filters"], period))
+            parts[k] = ({x["key"]: x for x in q["rows"]}, q["total"])
+        if p["by"]:
+            cols = cols[:2] + ["On time", "In full (>=95%)", "OTIF at 90% in-full"] + cols[2:]
+            for x, row in zip(r["rows"], rows):
+                row[2:2] = [parts[k][0].get(x["key"], {}).get("display", "-") for k in ("otif_on_time", "in_full", "otif_at_90")]
+            spread = (max(x["value"] for x in r["rows"]) - min(x["value"] for x in r["rows"])) if r["rows"] else 0
+        tot = lambda k: parts[k][1]["display"] if parts[k][1] else "n/a"
+        story = (f"OTIF is {r['total']['display']}{' overall' if p['by'] else ''} in {period.label if period else 'the data'}, "
+                 f"and it is near zero everywhere for one reason: {tot('otif_on_time')} of orders arrive on time, but only "
+                 f"{tot('in_full')} are at least 95% complete, and no order in the data is ever 100% complete. "
+                 f"At a 90% in-full tolerance OTIF would be {tot('otif_at_90')}. ")
+        if p["by"]:
+            story += (f"The gap between the best and worst {M.DIM_LABEL[p['by']].lower()} is only "
+                      f"{_pts(spread, 'pct', signed=False)}, so OTIF can't separate them; case fill and the "
+                      f"short-reason mix can. Ranking: {answer.split(': ', 1)[-1]}")
+        return story, cols, rows
 
     def _chart(self, r):
         if r["by"] in ("month", "week", "quarter") and len(r["rows"]) > 2:
@@ -555,6 +592,8 @@ class Asker:
 
     # -------------------------------------------------------------- why answers
     def _why(self, p):
+        """Answer a 'why did X change' question in the order a manager reads it:
+        verdict (is this real?), cause (controllable or not), place (where), next question."""
         m = M.METRICS[p["metric"]]
         period = p["period"] or P.last_week(self.as_of)
         prev = period.previous()
@@ -564,32 +603,46 @@ class Asker:
             return self._unsupported(p, "Not enough data in one of the two periods to compare.")
         delta = cur - old
         good = (delta > 0) == (m.better == "high")
-        where = ", ".join(str(self._filter_label(k, v)) for k, v in f.items()) or "the business"
-        pts = _pts(delta, m.fmt)
+        where = ", ".join(str(self._filter_label(k, v)) for k, v in f.items())
+        scope = f"for {where}" if where else "company-wide"
         verb = "rose" if delta > 0 else "fell"
-        lines = [f"{m.label} for {where} {verb} from {M.fmt(old, m.fmt)} ({prev.label}) to "
-                 f"{M.fmt(cur, m.fmt)} ({period.label}), {pts}."]
+        lines = []
+
+        # 1. verdict: how often does a move at least this big happen?
+        noise = self._noise(m, f, period)
+        head = (f"{m.label} {scope} {verb} {_pts(abs(delta), m.fmt, signed=False)} "
+                f"({M.fmt(old, m.fmt)} in {prev.label} to {M.fmt(cur, m.fmt)} in {period.label}).")
+        if noise:
+            diffs, gran = noise
+            k = sum(1 for d in diffs if (d <= delta if delta < 0 else d >= delta))
+            n = len(diffs)
+            normal = k / n >= 0.10
+            head = (("Within normal swing. " if normal else "Unusual move. ") + head +
+                    f" A {gran}-on-{gran} {'drop' if delta < 0 else 'rise'} at least this big happened in {k} of the "
+                    f"last {n} {gran}s" + (", so treat what follows as description, not a root cause."
+                                          if normal else ", so it is worth acting on."))
+        lines.append(head)
         q_low = p["text"].lower()
         asked_down = re.search(r"\b(drop|fall|fell|decline|down|dip|lower|decrease)", q_low)
         asked_up = re.search(r"\b(rise|rose|increase|up|jump|spike|higher|grow)", q_low)
         asked_worse = re.search(r"\b(worse|deteriorat)", q_low)
         if (asked_down and delta > 0) or (asked_up and delta < 0) or (asked_worse and good):
-            lines.append(f"Note: it actually {verb}, so the premise of the question doesn't hold; "
-                         "the breakdown below shows what moved.")
-        noise = self._noise(m, f, period)
-        if noise:
-            sd, n, gran = noise
-            if abs(delta) < 1.5 * sd:
-                lines.append(f"This move is within normal variation: the typical change between consecutive "
-                             f"{gran}s over the last {n} is about {_pts(sd, m.fmt, signed=False)}. "
-                             "Treat the breakdown below as descriptive, not as a root cause.")
-            else:
-                lines.append(f"This is larger than normal variation (typical change {_pts(sd, m.fmt, signed=False)} "
-                             f"over the last {n} {gran}s), so it is worth acting on.")
-        tables = []
+            lines.append(f"Note: it actually {verb}, so the premise of the question doesn't hold.")
+
+        # 2. cause: exact short-reason bridge for fill, split controllable vs customer
+        tables, suggestions = [], []
         if m.key in ("case_fill", "each_fill"):
-            tables.append(self._reason_bridge(m, f, period, prev))
-        for dim in ("warehouse", "route", "category", "channel", "carrier", "reason"):
+            bridge, split = self._reason_bridge(m, f, period, prev)
+            tables.append(bridge)
+            ctrl, cust, top_reason = split
+            if delta < 0 and ctrl + cust < 0:
+                lines.append(f"{_pts(-ctrl, 'pct', signed=False)} of the drop came from causes Kestrel controls"
+                             + (f" (largest: {top_reason})" if top_reason else "")
+                             + f", and {_pts(-cust, 'pct', signed=False)} from customer refusals.")
+
+        # 3. place: segments ranked by their effect on the total, ignoring tiny volumes
+        seg = []
+        for dim in ("warehouse", "category", "route", "channel", "carrier", "reason"):
             if dim in f or dim not in M.DIMS[m.fact] or (dim == "reason" and m.key in ("case_fill", "each_fill")):
                 continue
             if m.composite and m.dims and dim not in m.dims:
@@ -597,125 +650,170 @@ class Asker:
             t = self._contrib(m, f, period, prev, dim, delta)
             if t:
                 tables.append(t)
-        drivers = [t["top"] for t in tables if t.get("top")]
-        if drivers:
-            lines.append("Biggest contributors: " + "; ".join(drivers[:3]) + ".")
+                if t.get("top"):
+                    seg.append(t["top"])
+        if seg:
+            lines.append("Where it happened: " + "; ".join(s_["text"] for s_ in seg[:2]) + ".")
+            first = seg[0]
+            if m.key in ("case_fill", "each_fill") and first["dim"] == "warehouse":
+                suggestions.append(f"stockout shortfall by category at {first['code']} {period_phrase(period, self.as_of)}")
+            suggestions.append(f"{m.label.lower()} by week for {first['code']}")
+        if m.key in ("case_fill", "each_fill"):
+            suggestions.append(f"why is {m.label.lower()} so low at "
+                               f"{seg[0]['code'] if seg else 'WH01'}")
         return dict(status="ok", question=p["text"], intent="why",
                     interpretation=self._interp(p, m, period, {"compared with": prev.label}),
                     answer=" ".join(lines), tables=tables, notes=p["notes"], definition=m.definition,
-                    caveat=m.caveat, columns=None, rows=None)
+                    caveat=m.caveat, columns=None, rows=None, suggestions=suggestions[:3])
 
     def _noise(self, m, f, period):
+        """History of period-on-period changes, for an empirical 'how often does this happen'."""
         gran = "week" if period.days() <= 7 else ("month" if period.days() <= 31 else "quarter")
         if gran not in M.DIMS[m.fact] or (m.composite and m.dims and gran not in m.dims):
             return None
         r = self.engine.query(M.Query(m.key, gran, f, None, "key"))
-        vals = [x["value"] for x in r["rows"] if x["value"] is not None and str(x["key"]) < period.start.isoformat()]
-        vals = vals[-26:]
-        if len(vals) < 6:
+        vals = [x["value"] for x in r["rows"] if x["value"] is not None and str(x["key"]) < period.start.isoformat()
+                and str(x["key"]) >= self.data_start]
+        vals = vals[-27:]
+        if len(vals) < 7:
             return None
-        diffs = [b - a for a, b in zip(vals, vals[1:])]
-        return statistics.pstdev(diffs), len(vals), gran
+        return [b - a for a, b in zip(vals, vals[1:])], gran
 
     def _contrib(self, m, f, cur, prev, dim, delta):
         a = self.engine.query(M.Query(m.key, dim, f, cur))
         b = {x["key"]: x for x in self.engine.query(M.Query(m.key, dim, f, prev))["rows"]}
         tot_den = sum((x["den"] or 0) for x in a["rows"]) if m.den or m.composite else None
-        rows = []
+        unit = M.METRICS[m.composite[1]].volume_unit if m.composite else m.volume_unit
+        floor = M.MIN_VOLUME.get(unit, {}).get(dim, 0) * cur.days() / 30.0
+        rows, skipped = [], 0
         for x in a["rows"]:
             y = b.get(x["key"])
             if not y or x["value"] is None or y["value"] is None:
                 continue
-            if tot_den:  # ratio: rate change weighted by the segment's share of the current population
-                eff = (x["den"] / tot_den) * (x["value"] - y["value"])
-            else:
-                eff = x["value"] - y["value"]
+            if (x["volume"] or 0) < floor or (y["volume"] or 0) < floor:
+                skipped += 1  # a route with 12 cases can swing 80 pts and mean nothing
+                continue
+            eff = (x["den"] / tot_den) * (x["value"] - y["value"]) if tot_den else x["value"] - y["value"]
             rows.append((eff, x, y))
         if not rows:
             return None
         rows.sort(key=lambda e: e[0] if delta < 0 else -e[0])
         top = rows[:5]
         label = M.DIM_LABEL[dim]
-        out = {"title": f"By {label.lower()}", "columns": [label, prev.label if hasattr(prev, 'label') else "before",
-                                                             cur.label, "Change", "Effect on total"],
+        out = {"title": f"By {label.lower()}", "columns": [label, prev.label, cur.label, "Change", "Effect on total"],
                "rows": [[x["label"], y["display"], x["display"], _pts(x["value"] - y["value"], m.fmt),
                          _pts(eff, m.fmt)] for eff, x, y in top]}
+        if skipped:
+            out["note"] = f"{skipped} {label.lower()}(s) with under {floor:,.0f} {unit} in either period left out."
         eff, x, y = top[0]
         if (eff < 0) == (delta < 0) and eff != 0:
-            out["top"] = (f"{label.lower()} {x['label']} ({y['display']} -> {x['display']}, "
-                          f"{_pts(eff, m.fmt)} on the total)")
+            out["top"] = {"dim": dim, "code": str(x["label"]).split()[0],
+                          "text": f"{x['label']} fell from {y['display']} to {x['display']}, "
+                                  f"{_pts(abs(eff), m.fmt, signed=False)} of the total move"
+                          if (x["value"] < y["value"]) else
+                                  f"{x['label']} rose from {y['display']} to {x['display']}, "
+                                  f"{_pts(abs(eff), m.fmt, signed=False)} of the total move"}
         return out
 
     def _reason_bridge(self, m, f, cur, prev):
         """Exact decomposition for fill: change in fill = -(change in short share by reason)."""
         col = "ord_cases" if m.key == "case_fill" else "ord_each"
         short = "short_cases" if m.key == "case_fill" else "(ord_each - del_each)"
-        rows = []
-        params_where = []
-        clauses = ["in_fill=1"]
+        params_where, clauses = [], ["in_fill=1"]
         for k, v in f.items():
-            expr = M.DIMS["f_line"].get(k)
-            clauses.append(f"{expr.replace('f.', '')} = ?")
+            clauses.append(f"{M.DIMS['f_line'][k].replace('f.', '')} = ?")
             params_where.append(v)
         where = " AND ".join(clauses)
         res = {}
         for per in (prev, cur):
+            rng = [per.start.isoformat(), per.end.isoformat()]
             tot = self.con.execute(f"SELECT sum({col}) FROM f_line WHERE {where} AND commit_date BETWEEN ? AND ?",
-                                   params_where + [per.start.isoformat(), per.end.isoformat()]).fetchone()[0] or 0
-            for reason, s in self.con.execute(
-                    f"SELECT short_reason, sum({short}) FROM f_line WHERE {where} AND commit_date BETWEEN ? AND ? "
-                    f"GROUP BY 1", params_where + [per.start.isoformat(), per.end.isoformat()]):
-                res.setdefault(reason, [0, 0])[0 if per is prev else 1] = (s or 0) / tot if tot else 0
-        for reason, (a, b) in sorted(res.items(), key=lambda kv: kv[1][0] - kv[1][1]):
-            rows.append([reason, f"{a * 100:.2f}%", f"{b * 100:.2f}%", f"{-(b - a) * 100:+.2f} pts"])
-        worst = min(res.items(), key=lambda kv: kv[1][0] - kv[1][1]) if res else None
+                                   params_where + rng).fetchone()[0] or 0
+            for reason, sv in self.con.execute(f"SELECT short_reason, sum({short}) FROM f_line WHERE {where} "
+                                               f"AND commit_date BETWEEN ? AND ? GROUP BY 1", params_where + rng):
+                res.setdefault(reason, [0, 0])[0 if per is prev else 1] = (sv or 0) / tot if tot else 0
+        effects = {r: -(b - a) for r, (a, b) in res.items()}
+        rows = [[r, "No (customer)" if r == CUSTOMER_REASON else "Yes", f"{res[r][0] * 100:.2f}%",
+                 f"{res[r][1] * 100:.2f}%", f"{e * 100:+.2f} pts"] for r, e in sorted(effects.items(), key=lambda kv: kv[1])]
+        ctrl = sum(e for r, e in effects.items() if r != CUSTOMER_REASON)
+        cust = effects.get(CUSTOMER_REASON, 0)
+        worst = min(((r, e) for r, e in effects.items() if r != CUSTOMER_REASON), key=lambda kv: kv[1], default=None)
+        top = (f"{REASON_NAMES.get(worst[0], worst[0])}, {_pts(-worst[1], 'pct', signed=False)}"
+               if worst and worst[1] < 0 else None)
         out = {"title": "Fill bridge by short reason (exact: the effects add up to the total change)",
-               "columns": ["Short reason", f"Short share {prev.label}", f"Short share {cur.label}", "Effect on fill"],
-               "rows": rows}
-        if worst and worst[1][1] > worst[1][0]:
-            out["top"] = f"{worst[0]} shortages ({-(worst[1][1] - worst[1][0]) * 100:+.2f} pts on fill)"
-        out["note"] = ("SH05_CUSTOMER_REFUSED is a customer decision, not a supply failure; "
-                       "if the contract excludes it, fill would be higher by that row's short share.")
-        return out
+               "columns": ["Short reason", "Kestrel controls?", f"Short share {prev.label}",
+                           f"Short share {cur.label}", "Effect on fill"], "rows": rows}
+        return out, (ctrl, cust, top)
 
     # ------------------------------------------------------------ SKU vs shelf price
     def _price_sku(self, p):
+        """Our MRP vs the lowest shelf price for our top SKUs, led by what to act on."""
         n = p["limit"] or 20
         city = p["filters"].get("city")
         period = p["period"]
+        if not self.con.execute("SELECT 1 FROM f_price LIMIT 1").fetchone():
+            return dict(status="unavailable", question=p["text"], answer=self._source_missing("price_gap"),
+                        interpretation={}, notes=p["notes"], columns=None, rows=None)
         top = self.engine.query(M.Query("dispatch_value", "sku", {}, period, "value_desc", n))
-        rows = []
+        rows, below_trade, above_mrp, missing, gaps, over_listings = [], [], [], [], [], 0
         for x in top["rows"]:
-            sql = ("SELECT shelf_price, retailer, in_stock, our_mrp, our_list_price FROM f_price WHERE product_id=?"
-                   + (" AND city=?" if city else "") + " ORDER BY in_stock DESC, shelf_price ASC")
-            ls = self.con.execute(sql, [x["key"]] + ([city] if city else [])).fetchall()
-            prod = self.con.execute("SELECT mrp_inr, list_price_inr FROM dim_product WHERE product_id=?",
-                                    (x["key"],)).fetchone()
+            prod = self.con.execute("SELECT sku_code, product_name, mrp_inr, list_price_inr FROM dim_product "
+                                    "WHERE product_id=?", (x["key"],)).fetchone()
+            ls = self.con.execute("SELECT shelf_price, retailer, city, in_stock FROM f_price WHERE product_id=?"
+                                  + (" AND city=?" if city else ""), [x["key"]] + ([city] if city else [])).fetchall()
+            over_listings += sum(1 for l in ls if l["shelf_price"] > prod["mrp_inr"] + 0.005)
             instock = [l for l in ls if l["in_stock"]]
-            best = min(instock or ls, key=lambda l: l["shelf_price"]) if ls else None
-            if best:
-                gap = (best["shelf_price"] - prod["mrp_inr"]) / prod["mrp_inr"]
-                rows.append([x["label"], x["display"], f"₹{prod['mrp_inr']:,.0f}", f"₹{prod['list_price_inr']:,.2f}",
-                             f"₹{best['shelf_price']:,.2f}", best["retailer"] + ("" if best["in_stock"] else " (out of stock)"),
-                             f"{gap * 100:+.1f}%", str(len(ls))])
-            else:
-                rows.append([x["label"], x["display"], f"₹{prod['mrp_inr']:,.0f}", f"₹{prod['list_price_inr']:,.2f}",
-                             "not observed", "-", "-", "0"])
-        seen = [r for r in rows if r[4] != "not observed"]
-        below_list = sum(1 for r in seen if float(r[4][1:].replace(",", "")) < float(r[3][1:].replace(",", "")))
+            name = f"{prod['sku_code']} {prod['product_name']}"
+            if not ls:
+                missing.append(name)
+                rows.append([name, x["display"], f"\u20b9{prod['mrp_inr']:,.0f}", f"\u20b9{prod['list_price_inr']:,.2f}",
+                             "-", "-", "-", "-", "0", "not listed" + (f" in {city}" if city else "")])
+                continue
+            best = min(instock or ls, key=lambda l: l["shelf_price"])
+            gap = (best["shelf_price"] - prod["mrp_inr"]) / prod["mrp_inr"]
+            vs_trade = (best["shelf_price"] - prod["list_price_inr"]) / prod["list_price_inr"]
+            gaps.append(gap)
+            status = "ok"
+            if best["shelf_price"] < prod["list_price_inr"]:
+                status = "below our trade price"
+                below_trade.append(f"{name} at {best['retailer']}{'' if city else ' ' + best['city']} "
+                                   f"(\u20b9{best['shelf_price']:,.2f} vs our \u20b9{prod['list_price_inr']:,.2f} trade price)")
+            elif best["shelf_price"] > prod["mrp_inr"]:
+                status = "every listing above MRP"
+                above_mrp.append(f"{name} at {best['retailer']} ({gap * 100:+.1f}%)")
+            if not instock:
+                status += "; only out-of-stock listings"
+            rows.append([name, x["display"], f"\u20b9{prod['mrp_inr']:,.0f}", f"\u20b9{prod['list_price_inr']:,.2f}",
+                         f"\u20b9{best['shelf_price']:,.2f}", best["retailer"] + ("" if city else f" ({best['city']})"),
+                         f"{gap * 100:+.1f}%", f"{vs_trade * 100:+.1f}%", str(len(ls)), status])
         where = f" in {city}" if city else ""
-        gaps = [float(r[6].rstrip("%")) for r in seen]
-        ans = (f"Of our top {n} SKUs by dispatch value ({period.label if period else 'all data'}), {len(seen)} are listed"
-               f"{where} on BazaarPulse. " + (
-                   f"The lowest shelf price sits a median {statistics.median(gaps):+.1f}% against our MRP "
-                   f"(range {min(gaps):+.1f}% to {max(gaps):+.1f}%); {below_list} are on shelf below our own trade price."
-                   if seen else "None are listed there, so there is no shelf price to compare."))
+        listed = len(top["rows"]) - len(missing)
+        parts = [f"Of our top {n} SKUs by dispatch value ({period.label if period else 'all data'}), {listed} are on "
+                 f"BazaarPulse shelves{where}" + (f" and {len(missing)} aren't listed there at all." if missing else ".")]
+        if gaps:
+            parts.append(f"Where listed, the lowest shelf price is a median {abs(statistics.median(gaps)) * 100:.1f}% "
+                         f"{'below' if statistics.median(gaps) < 0 else 'above'} our MRP "
+                         f"(range {min(gaps) * 100:+.1f}% to {max(gaps) * 100:+.1f}%).")
+        if below_trade:
+            parts.append(f"Act on: {len(below_trade)} {'sells' if len(below_trade) == 1 else 'sell'} below our own "
+                         f"trade price, which means the retailer is "
+                         f"pricing under what it pays us (diverted stock, or a promotion we aren't funding): "
+                         + "; ".join(below_trade[:3]) + ".")
+        if above_mrp:
+            parts.append(f"{len(above_mrp)} {'sits' if len(above_mrp) == 1 else 'sit'} above MRP at every retailer, "
+                         f"which is illegal at retail: "
+                         + "; ".join(above_mrp[:3]) + ".")
+        if over_listings:
+            parts.append(f"Across all listings of these SKUs{where}, {over_listings} are priced above MRP.")
         return dict(status="ok", question=p["text"],
-                    interpretation={"metric": "Our MRP vs lowest observed shelf price", "breakdown": f"top {n} SKUs by dispatch value",
-                                    "period": period.label if period else "all data", "filters": {"city": city} if city else "none",
+                    interpretation={"metric": "Our MRP vs lowest observed shelf price",
+                                    "breakdown": f"top {n} SKUs by dispatch value",
+                                    "period": period.label if period else "all data",
+                                    "filters": {"city": city} if city else "none",
                                     "price source": "latest BazaarPulse scrape; in-stock listings preferred"},
-                    answer=ans, columns=["SKU", "Dispatch value", "Our MRP", "Our trade price", "Lowest shelf price",
-                                         "Retailer", "Gap vs MRP", "Listings"], rows=rows, notes=p["notes"],
+                    answer=" ".join(parts),
+                    columns=["SKU", "Dispatch value", "Our MRP", "Our trade price", "Lowest shelf price", "Retailer",
+                             "vs MRP", "vs trade price", "Listings", "Status"], rows=rows, notes=p["notes"],
                     definition=M.METRICS["price_gap"].definition, caveat="", sql=None)
 
     def _unsupported(self, p, why):

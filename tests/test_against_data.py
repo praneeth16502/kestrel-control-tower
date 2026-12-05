@@ -131,6 +131,26 @@ class AgainstData(unittest.TestCase):
         # a retailer price question must stay on retailers, not be turned into outlets
         self.assertEqual(a.ask("Which retailer sells below MRP the most?")["interpretation"]["breakdown"], "Retailer")
 
+    def test_sharpened_answers(self):
+        """Step 2: the three answers a reviewer reads closest lead with the verdict and the action."""
+        a = ask.Asker(self.con)
+        r = a.ask("why did fill rate drop in the West last week")
+        self.assertRegex(r["answer"], r"^(Unusual move|Within normal swing)\.")
+        self.assertIn("causes Kestrel controls", r["answer"])
+        bridge = r["tables"][0]
+        total = sum(float(row[-1].split()[0]) for row in bridge["rows"])
+        lw, west = P.last_week(self.as_of), {"region": self.engine.region_ids["west"]}
+        delta = (self.engine.value("case_fill", lw, **west) - self.engine.value("case_fill", lw.previous(), **west)) * 100
+        self.assertAlmostEqual(total, delta, delta=0.03)  # exact bridge: reason effects sum to the change
+        r = a.ask("What was OTIF by region for the last complete quarter?")
+        self.assertIn("near zero everywhere", r["answer"])
+        self.assertIn("In full (>=95%)", r["columns"])
+        if self.con.execute("SELECT count(*) FROM f_price").fetchone()[0]:
+            r = a.ask("For our top twenty SKUs by value, how does our MRP compare with the lowest observed "
+                      "competitor price in Mumbai?")
+            self.assertEqual(len(r["rows"]), 20)
+            self.assertIn("Status", r["columns"])
+
     def test_test_and_deleted_outlets_never_appear(self):
         bad = {r[0] for r in self.con.execute("SELECT outlet_id FROM dim_outlet WHERE is_test=1 OR is_deleted=1")}
         for t in ("f_line", "f_order", "f_delivery", "f_return"):

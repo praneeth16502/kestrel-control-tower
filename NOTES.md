@@ -88,7 +88,11 @@ Found while building (numbers from the running system):
 - **D-11 Freight** = `amount x (1 + fuel_surcharge_pct/100) + detention`, converted from paise. All statuses count as cost (accrual); DISPUTED is shown as at-risk. Per-case cost is computed **by warehouse only**, using the invoice's warehouse, because invoices can't be linked to individual deliveries (F-15). By carrier I show total, disputed share, detention and billing anomalies instead of a per-case figure, because carrier-to-case can't be attributed honestly.
 - **D-12 Near expiry** = <= 30 days to batch expiry at the latest weekly snapshot, valued at current list price per case.
 - **D-13 Ask-anything is deterministic.** Plain English is parsed into {metric, breakdown, period, filters, threshold} over the same registry the dashboard uses. The parse is shown back to the user ("I read this as ..."). Unknown questions get an honest "can't answer yet" with the nearest supported questions. No LLM writing SQL: one wrong number in front of Divya and she stops trusting the whole screen, and that trust is the entire brief. An LLM is the right *next* step, as a translator into the same structured query, never around it.
-- **D-14 "Why" answers** compare the period with the previous equal period. They decompose the change by warehouse, route, category and short reason (rate effect weighted by volume). They also state whether the move is outside normal week-to-week variation, so nobody chases noise.
+- **D-14 "Why" answers** read in the order a manager needs:
+  1. **Verdict:** is the move real? I count how often a move at least this big happened in the last ~26 weeks (or months). This is an empirical frequency, not a standard-deviation rule. The first version used 1.5 x SD and called a 2.2-pt drop "normal" when it had happened once in 26 weeks; the count is both more honest and easier to explain.
+  2. **Cause:** for fill, an exact short-reason bridge, split into what Kestrel controls (stockout, damage, vehicle capacity, expiry holds) and customer refusals.
+  3. **Place:** segments ranked by their effect on the total, ignoring segments with tiny volumes.
+  4. **Next question:** offered as clickable follow-ups.
 - **D-15 Zero third-party dependencies.** Python 3.9+ standard library only: sqlite3, http.server, urllib, html.parser. "If it does not open, I will not use it." There is no pip step to fail on a client laptop or behind a proxy. The cost is a plainer UI and hand-drawn SVG instead of a chart library.
 - **D-16 Scrape politely, scrape less.** robots.txt is honoured, including `Crawl-delay: 1`. Today's gap only needs listing pages (66 pages, ~1 minute). Detail pages (1,137 at 1/s, ~19 minutes) are an optional `--with-history` flag.
 - **D-18 Region scoping.** Service, returns and OTIF use the outlet's region (what a regional manager owns). Inventory and freight use the warehouse's region. Price uses the city's region. East and Central have no BazaarPulse city, and the page says so.
@@ -106,6 +110,9 @@ Found while building (numbers from the running system):
   - month trends drop partial edge months;
   - a question on an unsynced source says so instead of "n/a".
   All of these are now regression tests. 38/38 stress questions and 9/9 sample questions answer.
+- **D-21 Sharpening the three answers reviewers read closest (step 2).**
+  - **OTIF** now explains itself: 59.5% on time x 1.0% in full = 0.59%. At a 90% in-full tolerance OTIF would be 10.9%. The spread between regions is only 0.41 pts, so OTIF can't rank them; the answer says so and points to fill.
+  - **Price vs MRP** leads with action. It shows how many top SKUs aren't on shelf in that city, which SKUs a retailer sells below our *trade* price (diversion or an unfunded promotion), and which sit above MRP everywhere (illegal at retail). Every row gets a status column.
 - **D-17 Background sync.** The dashboard opens as soon as the data layer is built. Scrape and freight sync run in the background, and each panel shows its source's freshness ("synced 2 min ago", "unavailable: last good copy from ...").
 
 ## 5. Not built (deliberately)

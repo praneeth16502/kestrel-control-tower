@@ -92,6 +92,13 @@ METRICS = {m.key: m for m in [
        definition=f"Orders delivered on time (delay <= {config.ON_TIME_TOLERANCE_MIN} min, early counts) AND in full "
                   f"(order case fill >= {config.IN_FULL_MIN_FILL:.0%}) / orders due. Orders cancelled for no stock count as failures.",
        caveat="No order line in the data is ever delivered 100% in full, so strict OTIF is 0%; this uses a 95% in-full tolerance."),
+    _m(key="otif_on_time", label="On time (OTIF basis)", fact="f_order", num="sum(f.on_time)", den="count(*)",
+       fmt="pct", better="high", volume="sum(f.ord_cases)", volume_unit="cases ordered",
+       definition="Orders delivered within the on-time tolerance / orders due (no-stock cancellations count as late)."),
+    _m(key="otif_at_90", label="OTIF if in-full were 90%", fact="f_order",
+       num="sum(f.on_time * (CASE WHEN f.fill >= 0.9 - 1e-9 THEN 1 ELSE 0 END))", den="count(*)", fmt="pct",
+       better="high", volume="sum(f.ord_cases)", volume_unit="cases ordered",
+       definition="Sensitivity only: OTIF with a 90% in-full tolerance instead of 95%."),
     _m(key="in_full", label="In-full rate", fact="f_order", num="sum(f.in_full)", den="count(*)", fmt="pct",
        better="high", volume="sum(f.ord_cases)", volume_unit="cases ordered", synonyms=("in full", "in-full"),
        definition=f"Orders with case fill >= {config.IN_FULL_MIN_FILL:.0%} / orders due."),
