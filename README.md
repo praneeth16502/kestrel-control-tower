@@ -1,12 +1,13 @@
 # Kestrel Provisions: Supply Chain Control Tower
 
-One page that shows where Kestrel is losing service and money (Q1 board view, ranked call-outs,
-service, cold chain, money, competitor price position, data trust), plus a box that answers
-plain-English questions with the numbers behind them. Regional managers get the same page scoped
-to their region.
+A morning briefing for Kestrel's supply chain team. It opens with one sentence on what matters, then a
+ranked list of what to act on, each with its size and a small chart as evidence. A box answers plain-English
+questions with the numbers behind them. Regional managers get the same page for their region.
 
-Read [`DECISIONS.md`](DECISIONS.md) first; [`NOTES.md`](NOTES.md) has the full decision log and every
-data finding with counts.
+![The front page: a one-line briefing, the ranked list of what to act on, and Q1 vital signs](docs/screenshot.png)
+
+Read [`DECISIONS.md`](DECISIONS.md) first. [`NOTES.md`](NOTES.md) has the full decision log and every
+data finding with counts; [`docs/DESIGN.md`](docs/DESIGN.md) is the UI spec.
 
 ## Run it (cold start)
 
@@ -18,7 +19,17 @@ cd kestrel-control-tower
 python3 ct.py up --pack /path/to/FDE_Assignment_Pack_Kestrel_v1_1     # the unzipped assessment pack
 ```
 
-Open **http://localhost:8000**.
+Then open **http://localhost:8000** in any browser. The page works offline and needs no sign-in; it
+listens on your machine only.
+
+**What to try first** (about two minutes):
+1. Read the sentence at the top, then the list under "Act on these first". The big number on the right of
+   each item is its size; the small chart is the evidence.
+2. Click **Explain this** on the first item. The answer starts with one sentence, then shows the breakdown.
+3. Type your own question in the box, for example *why did fill rate drop in the West last week*, or
+   *which five outlets had the lowest case fill last month*. Each answer says how it read the question.
+4. Switch region with the buttons at the top right, then open **Data trust** to see how the raw order lines
+   become the numbers on the page.
 
 `--pack` is the folder that contains `data/`, `bazaarpulse_site/` and `partner_api/`. If you'd rather
 not pass it, copy `kestrel_ops.db` into `./data/` and run `python3 ct.py up`. The database is never
@@ -35,7 +46,7 @@ What `up` does on first run:
 | Scrape competitor prices | ~70 s | Honours `robots.txt` and `Crawl-delay: 1`, so it is deliberately not faster. |
 | Pull freight invoices | ~1 min | 41,500 invoices, 208 pages, with 429/503 retries. |
 
-The header chips show each source's state ("synced 2 min ago", "unavailable"). Panels that depend
+The lines under Vital signs show each source's state ("synced 2 min ago", "unavailable"). Panels that depend
 on a source still syncing say so rather than showing zeros. Restarting reuses the last good data;
 syncs repeat after 24 h or with `--resync`.
 
