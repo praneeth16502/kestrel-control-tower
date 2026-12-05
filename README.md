@@ -1,0 +1,106 @@
+# Kestrel Provisions: Supply Chain Control Tower
+
+One page that shows where Kestrel is losing service and money (Q1 board view, ranked call-outs,
+service, cold chain, money, competitor price position, data trust), plus a box that answers
+plain-English questions with the numbers behind them. Regional managers get the same page scoped
+to their region.
+
+Read [`DECISIONS.md`](DECISIONS.md) first; [`NOTES.md`](NOTES.md) has the full decision log and every
+data finding with counts.
+
+## Run it (cold start)
+
+**Requirements:** Python 3.9 or newer. **Nothing to install.** The app uses only the standard library.
+
+```bash
+git clone <this repo> kestrel-control-tower
+cd kestrel-control-tower
+python3 ct.py up --pack /path/to/FDE_Assignment_Pack_Kestrel_v1_1     # the unzipped assessment pack
+```
+
+Open **http://localhost:8000**.
+
+`--pack` is the folder that contains `data/`, `bazaarpulse_site/` and `partner_api/`. If you'd rather
+not pass it, copy `kestrel_ops.db` into `./data/` and run `python3 ct.py up`. The database is never
+committed (brief section 6), and it is opened read-only.
+
+What `up` does on first run:
+
+| Step | Time | Notes |
+|---|---|---|
+| Build the analytical mart from `kestrel_ops.db` | ~8 s | Writes `var/mart.db`. Re-runs only when the source DB changes (or `--rebuild`). |
+| Start the BazaarPulse static site from the pack on :8080 | instant | Skipped if something is already serving it. |
+| Start the partner API from the pack on :8088 | instant | Needs `pip install fastapi uvicorn` (the pack's own dependency). If missing, `up` says so and carries on. |
+| **Dashboard is served** | | Usable immediately. The next two steps run in the background. |
+| Scrape competitor prices | ~70 s | Honours `robots.txt` and `Crawl-delay: 1`, so it is deliberately not faster. |
+| Pull freight invoices | ~1 min | 41,500 invoices, 208 pages, with 429/503 retries. |
+
+The header chips show each source's state ("synced 2 min ago", "unavailable"). Panels that depend
+on a source still syncing say so rather than showing zeros. Restarting reuses the last good data;
+syncs repeat after 24 h or with `--resync`.
+
+### If the partner API won't start
+
+The pack's `server.py` needs FastAPI. Either `pip install fastapi uvicorn`, or run the
+standard-library stand-in, which replays the pack's own invoice generator (same data, same 429/503
+behaviour):
+
+```bash
+python3 tests/fake_partner_api.py --pack-server /path/to/pack/partner_api/server.py &
+python3 ct.py freight
+```
+
+## Other commands
+
+```bash
+python3 ct.py ask "why did fill rate drop in the West last week"      # ask from the terminal
+python3 ct.py ask --region South "worst routes for OTIF last quarter"  # as a regional manager
+python3 ct.py check          # data-quality findings, reconciliation, sync status
+python3 ct.py build --db PATH
+python3 ct.py scrape [--with-history]     # history = 1,137 detail pages, ~19 min at the crawl delay
+python3 ct.py freight
+python3 ct.py serve --port 8000
+python3 -m unittest discover -s tests     # 14 tests; data tests skip if the DB is absent
+```
+
+Questions it is built for (examples, not a fixed list): rankings ("which five outlets had the lowest
+case fill last month"), breakdowns ("OTIF by region for the last complete quarter"), trends
+("excursions per hundred chilled deliveries by month"), thresholds ("routes more than two hours late
+on more than one delivery in ten"), "why" questions, and our MRP vs the lowest shelf price. Every
+answer shows how it read the question, the definition used and the query. A question it can't map
+gets "I can't answer that yet" plus what it can answer, never a guess.
+
+## Configuration
+
+All judgement calls are in [`control_tower/config.py`](control_tower/config.py): FY start month
+(April), on-time tolerance (30 min), in-full threshold (95%), near-expiry window (30 days), ranking
+volume floors. Environment overrides: `KESTREL_DB`, `KESTREL_PACK`, `BAZAARPULSE_URL`, `KP_API_URL`,
+`KP_API_KEY`, `KESTREL_VAR`.
+
+The server binds to `127.0.0.1` because there is no authentication. Use `--host 0.0.0.0` only on a
+trusted network.
+
+## Layout
+
+```
+ct.py                      entry point (up / build / scrape / freight / ask / check / serve)
+control_tower/
+  build.py                 source DB (read-only) -> var/mart.db; every exclusion and unit conversion
+  dq.py                    23 data-quality checks + reconciliation, counted on every build
+  metrics.py               metric registry (definition in words + SQL) and the one query engine
+  periods.py               "last month", "Q1", "last week" anchored to the data, FY April-March
+  ask.py                   plain English -> governed query; "why" decomposition
+  dashboard.py             front-page payload (uses metrics.py, nothing else)
+  scrape.py                BazaarPulse crawler + SKU matcher
+  freight.py               partner API client (retry, checkpoint, atomic publish)
+  jobs.py, server.py       background sync + stdlib HTTP server
+  static/                  HTML/CSS/JS, no CDN
+tests/                     unit tests, data tests, stdlib partner-API stand-in
+```
+
+## Troubleshooting
+
+- **Port in use:** `python3 ct.py up --port 8010`. If 8080/8088 are taken by something else, set
+  `BAZAARPULSE_URL` / `KP_API_URL`.
+- **Windows:** use `py ct.py up --pack C:\path\to\pack`.
+- **Start from scratch:** delete `var/` and run `up` again.

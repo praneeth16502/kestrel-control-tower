@@ -69,6 +69,16 @@ BazaarPulse:
 - **F-19** 194 of 1,137 listings are priced **above MRP**, which is illegal at retail in India; either the retailer or our MRP master is wrong.
 - **F-20** Matching: brand alias (`AmritValley` -> `Amrit`, `Kestrel Sel.` -> `Kestrel Select` line), subcategory alias (`Inst. Noodles`, `Frzn Paratha`), and pack value. 968 listings match one SKU; 169 match several and are resolved by exact MRP. **1,137 / 1,137 matched, all confirmed by MRP equality.** "Combo" and "Family Pack" listings price like single units (median price/MRP 0.875 and 0.882 vs 0.884 plain), so they are kept and labelled.
 
+Found while building (numbers from the running system):
+
+- **F-21 Cold chain is structurally exposed.** 78% of deliveries carrying chilled or frozen SKUs ran on non-reefer routes (only 32 of 140 routes are reefer). This is a bigger signal than the excursion rate (~3 per 100), which the vendor flag probably under-reports (F-03).
+- **F-22 Cases vs eaches matters per outlet, not in aggregate.** Overall the two differ by ~0.2 pts (84.4% vs 84.2% in Q1). Per outlet they differ by up to 7.5 pts, and 2 of the bottom-10 outlets change with the definition. Big case-pack SKUs fill worse (30-pack 83.8% vs 6-pack 85.2%), which is why eaches reads lower. EACH-booked lines fill better than CASE-booked lines (87.5% vs 83.3%).
+- **F-23 Lateness is systemic.** 25% of deliveries are more than 2h late; 139 of 139 routes with deliveries exceed "one in ten". A route league table is the wrong tool; the fix is in planning (planned arrival times), not a few bad routes.
+- **F-24 Discontinued SKUs** were ordered by all 679 in-scope outlets. That is a control gap in order capture, not outlet behaviour.
+- **F-25 Price.** Shelf prices sit a median 11.7% below our MRP. 136 listings are below Kestrel's own **trade** price (diversion or a funded promotion we can't see). 83 listings are for discontinued SKUs that are still on shelf.
+- **F-26 Freight.** Q1 FY27 freight is Rs 386 per delivered case. WH07 Hyderabad (Rs 595) and WH05 Bhiwadi (Rs 515) are the outliers. 20% of invoice value is DISPUTED. 39% of temperature-controlled billing comes from carriers that are not reefer-capable. Invoice amounts are uniform-random in the mock, so treat per-warehouse differences as illustrative.
+- **F-27 Returns are small:** 0.044% of dispatch value. Near expiry (RT01) is the leading reason in every category. Rs 3.76 L of approved or pending credit notes sit on cancelled orders.
+
 ## 4. Decisions on scope and definitions
 
 - **D-07 Row exclusions (applied in one place, `build.py`)**: test outlets are always excluded. Soft-deleted outlets are excluded, matching the application's behaviour ("direct SQL does not", which is one source of the four numbers). Closed outlets stay in totals (the trade happened) but are excluded from outlet rankings.
@@ -81,6 +91,8 @@ BazaarPulse:
 - **D-14 "Why" answers** compare the period with the previous equal period. They decompose the change by warehouse, route, category and short reason (rate effect weighted by volume). They also state whether the move is outside normal week-to-week variation, so nobody chases noise.
 - **D-15 Zero third-party dependencies.** Python 3.9+ standard library only: sqlite3, http.server, urllib, html.parser. "If it does not open, I will not use it." There is no pip step to fail on a client laptop or behind a proxy. The cost is a plainer UI and hand-drawn SVG instead of a chart library.
 - **D-16 Scrape politely, scrape less.** robots.txt is honoured, including `Crawl-delay: 1`. Today's gap only needs listing pages (66 pages, ~1 minute). Detail pages (1,137 at 1/s, ~19 minutes) are an optional `--with-history` flag.
+- **D-18 Region scoping.** Service, returns and OTIF use the outlet's region (what a regional manager owns). Inventory and freight use the warehouse's region. Price uses the city's region. East and Central have no BazaarPulse city, and the page says so.
+- **D-19 Rankings ignore tiny populations** (e.g. outlets with under 200 cases in the month), and the answer states how many were ignored. Otherwise one 3-case order tops every "worst" list.
 - **D-17 Background sync.** The dashboard opens as soon as the data layer is built. Scrape and freight sync run in the background, and each panel shows its source's freshness ("synced 2 min ago", "unavailable: last good copy from ...").
 
 ## 5. Not built (deliberately)
@@ -90,7 +102,30 @@ BazaarPulse:
 - Forecasting, alerting by email or WhatsApp, write-back.
 - Fixing the source data. The tool reports defects; it does not silently correct them.
 
-## 6. Open questions I would put to the client
+## 6. Deviations: where I departed from the brief or the pack, on purpose
+
+| What the pack / brief says | What I did | Why |
+|---|---|---|
+| Quick start uses the `sqlite3` CLI and `pip install fastapi uvicorn` | The tower needs neither. FastAPI is only needed to run the pack's own mock API. | "Assume nothing about my patience for setup." |
+| Fill rate "measured on cases" (Divya) and "in eaches" (Rakesh) | Both are shown, cases as headline | D-01 |
+| Partner API returns UTC; DB is IST | Stored both (`created_at_utc`, `created_at_ist`). Attribution uses `service_date`, which has no time zone. | No conversion error possible on the date used |
+| `fuel_cost_inr` exists in deliveries | Not used for freight cost | The external sources doc says it is driver-entered and not billed |
+| Detail pages carry price history | Not scraped by default (`--with-history` flag) | Crawl-delay 1 means 19 minutes for data that "today's gap" doesn't need (D-16) |
+| Two public APIs offered (weather, holidays) | Not used | No hypothesis yet that justifies a network dependency |
+| `.md` brief is v1.0, `.docx` is v1.1 | Read both; the text is identical apart from the version line | Noted so nobody wonders which one I followed |
+| Data dictionary row counts | Verified: all 13 tables match on rows and columns (818,901 rows) | Dictionary is right on counts, wrong or silent on semantics |
+
+## 7. What changes at 100x volume (the interview question)
+
+At 80 M order lines and 4 M invoices:
+
+1. **Storage and compute.** SQLite single-file full rebuilds (8 s today) become ~15 to 20 minutes, and per-request aggregation becomes seconds to minutes. Move the mart to DuckDB (one machine, columnar) or Postgres/warehouse (multi-user). Load incrementally on `updated_at`/`created_at` with a high-water mark. Pre-aggregate a daily grain (date x outlet x SKU x warehouse x route) that every metric is built from. The metric registry stays the same; only the FROM clause changes.
+2. **Freight API.** A full cursor walk is ~20,000 pages. Ask the partner for `updated_since` and date-ordered cursors. Until then, walk in date windows in parallel within the rate limit and keep the checkpoint/atomic-publish design.
+3. **Scraping** is bound by the crawl delay, not volume. More cities means a scheduler and politeness per host, not more threads.
+4. **Ask.** Parsing cost doesn't change; query cost does, so it sits on the pre-aggregates. Cache by (question parse, data version).
+5. **Data quality** checks become incremental assertions on each load, with alerting, instead of full recounts.
+
+## 8. Open questions I would put to the client
 
 1. Cases or eaches as the contractual fill measure, per channel? (D-01)
 2. Board "Q1": FY or calendar? (D-02)
