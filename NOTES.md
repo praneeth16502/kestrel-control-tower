@@ -127,7 +127,7 @@ Found while building (numbers from the running system):
 - **D-23 Second-machine run (step 4).** I re-ran the committed code on a different machine: a Linux VM on the developer's Mac, with Python 3.10 instead of 3.13 and no internet, so the GitHub clone and `pip install fastapi` were both refused. Build, scrape, dashboard, ask and freight (via the stand-in) all gave identical numbers. It found two defects, both fixed:
   1. **A flaky test.** The chaos test relied on random 429s; with 5 pages there was a ~17% chance of none, so "chaos was exercised" failed intermittently (2 of 6 runs). The stand-in now injects a guaranteed 429/503 sequence first. 8/8 passes.
   2. **Silent logs.** With output redirected to a file, Python block-buffers it, so `ct.py up > log` showed nothing for minutes. stdout and stderr are now line-buffered.
-  Not verifiable here: the pack's own FastAPI server, because no environment I control can install FastAPI. That one check is left for a machine with internet.
+  Not verifiable here: the pack's own FastAPI server, because no environment I control can install FastAPI. Partly closed later in D-25.
 - **D-24 Redesign: a morning shift briefing (step 5).** The first UI was a generic dashboard (navy bar, card grid, all-caps labels), and its most important content started below the fold. The redesign:
   - **The hero is one generated sentence** stating what matters, for example: "Two unusual drops last week, fill is stuck at 84.5%, and 76% of chilled loads went without a reefer."
   - **Below it, a ranked ledger** in which each item's **impact figure** is set large on the right, so the eye scans magnitudes first.
@@ -145,6 +145,13 @@ Found while building (numbers from the running system):
     - Ranking answers state the one fact that matters instead of re-reading the table.
   - **Browser test:** 26 interactions (sample and off-script questions, every Explain button, chips, a follow-up, a region switch, an empty submit): all answered, no page errors, no failed requests.
   Spec in `docs/DESIGN.md`.
+- **D-25 Running the pack's real `server.py` (step 6).** PyPI is blocked everywhere I can run, so FastAPI still can't be installed. To stop relying only on the stand-in, I ran the pack's **unmodified** `server.py` (same SHA-1 as the pack) on a 60-line FastAPI-compatible shim kept outside the repo, so the real routes, auth, `from`/`to` aliases, slow first page and random 429/503 logic all executed. Results:
+  - **Full walk:** 41,500 invoices, 208 pages in 94s; 235 requests, 21 rate-limited (8.9%), 5 server errors (2.1%), all retried, nothing lost.
+  - **Failure paths:** wrong key fails in 0.08s and keeps the last good 41,500 rows; API down says so; a walk killed at page 167 resumed from `cur_33400`.
+  - **Two real defects found and fixed, each with a regression test that fails on the old code:**
+    1. **Ctrl-C during the first sync left the page saying "syncing now" forever.** The next `up` saw a recent success and skipped the sync, so the checkpoint was never resumed and the page polled every 15s indefinitely. `up` now resyncs any source left `running` or `error`.
+    2. **The partner API would freeze after a few syncs.** Child servers wrote stderr to a pipe nobody read after start-up. Real uvicorn logs every request (~20 KB per walk), so the 64 KB buffer fills and the server blocks mid-walk. I reproduced it: with request logging on, the old launcher stalled at page 25 of 208. Child output now goes to `var/logs/<name>.log`, which is also where to look when a source is unavailable.
+  Still not verified: real FastAPI/uvicorn themselves (e.g. response headers, 422 formats). The shim matches every feature `server.py` uses, so the residual risk is small, and the one command to close it is in the README.
 - **D-17 Background sync.** The dashboard opens as soon as the data layer is built. Scrape and freight sync run in the background, and each panel shows its source's freshness ("synced 2 min ago", "unavailable: last good copy from ...").
 
 ## 5. Not built (deliberately)

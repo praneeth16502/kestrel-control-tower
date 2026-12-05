@@ -35,8 +35,15 @@ def _reachable(url, timeout=2):
         return False
 
 
-def _spawn(cmd, cwd=None):
-    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+def _spawn(cmd, name, cwd=None):
+    # Child output goes to a file, not a pipe: the pack's servers log every request, and an unread
+    # pipe fills after a few syncs and blocks them mid-walk.
+    logs = config.VAR / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    log = logs / f"{name}.log"
+    with open(log, "ab") as fh:
+        p = subprocess.Popen(cmd, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT)
+    p.log_path = log
     CHILDREN.append(p)
     return p
 
@@ -81,7 +88,8 @@ def start_sources(pack):
         site = pack and pack / "bazaarpulse_site"
         if site and site.is_dir() and config.SITE_URL.startswith("http://localhost:"):
             port = config.SITE_URL.rsplit(":", 1)[1]
-            _spawn([sys.executable, "-m", "http.server", port, "--bind", "127.0.0.1", "--directory", str(site)])
+            _spawn([sys.executable, "-m", "http.server", port, "--bind", "127.0.0.1", "--directory", str(site)],
+                   "bazaarpulse_site")
             for _ in range(20):
                 if _reachable(config.SITE_URL + "/robots.txt"):
                     print(f"  started BazaarPulse site from {site} on {config.SITE_URL}")
@@ -92,15 +100,16 @@ def start_sources(pack):
     if not _reachable(config.PARTNER_API_URL + "/v1/health"):
         server = pack and pack / "partner_api" / "server.py"
         if server and server.exists():
-            p = _spawn([sys.executable, str(server)])
+            p = _spawn([sys.executable, str(server)], "partner_api")
             for _ in range(40):
                 if _reachable(config.PARTNER_API_URL + "/v1/health"):
                     print(f"  started partner API from {server}")
                     break
                 if p.poll() is not None:
-                    err = (p.stderr.read() or b"").decode(errors="replace")
+                    err = p.log_path.read_text(errors="replace")[-4000:]
                     hint = " (it needs: pip install fastapi uvicorn)" if "ModuleNotFoundError" in err else ""
-                    print(f"  partner API could not start{hint}; freight panel will show as unavailable")
+                    print(f"  partner API could not start{hint}; freight panel will show as unavailable "
+                          f"(details: {p.log_path})")
                     break
                 time.sleep(0.25)
         else:
@@ -111,10 +120,14 @@ def needs_sync(source, max_age_h=24):
     from control_tower import build
     con = build.connect()
     try:
-        r = con.execute("SELECT last_success_at FROM sync_status WHERE source=?", (source,)).fetchone()
+        r = con.execute("SELECT last_success_at, state FROM sync_status WHERE source=?", (source,)).fetchone()
     finally:
         con.close()
     if not r or not r[0]:
+        return True
+    if r[1] in ("running", "error"):
+        # A previous run was interrupted (Ctrl-C) or failed: resume from its checkpoint now,
+        # otherwise the page would show "syncing now" forever.
         return True
     import calendar
     t = calendar.timegm(time.strptime(r[0], "%Y-%m-%d %H:%M:%S UTC"))

@@ -131,4 +131,7 @@ DECISIONS.md, NOTES.md     one-page decisions; the full decision log behind them
 - **Port in use:** `python3 ct.py up --port 8010`. If 8080/8088 are taken by something else, set
   `BAZAARPULSE_URL` / `KP_API_URL`.
 - **Windows:** use `py ct.py up --pack C:\path\to\pack`.
+- **A panel says a source is unavailable:** the site and partner API write their own logs to
+  `var/logs/`. The partner API needs `pip install fastapi uvicorn`; without it the rest still works.
+- **Stopped `up` mid-sync?** The next `up` resumes the freight walk from its checkpoint.
 - **Start from scratch:** delete `var/` and run `up` again.

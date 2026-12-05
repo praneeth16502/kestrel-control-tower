@@ -165,5 +165,44 @@ class FreightTests(unittest.TestCase):
         self.assertIn("did not advance", self.con.execute("SELECT message FROM sync_status").fetchone()[0])
 
 
+class LauncherTests(unittest.TestCase):
+    """Regressions found running the pack's real partner_api/server.py."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ct", ROOT / "ct.py")
+        self.ct = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ct)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_interrupted_sync_is_resumed_on_next_start(self):
+        db = Path(self.tmp.name) / "m.db"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE sync_status (source TEXT, state TEXT, last_success_at TEXT)")
+        import time as _t
+        now = _t.strftime("%Y-%m-%d %H:%M:%S UTC", _t.gmtime())
+        con.execute("INSERT INTO sync_status VALUES ('partner_api', 'running', ?)", (now,))
+        con.execute("INSERT INTO sync_status VALUES ('bazaarpulse', 'ok', ?)", (now,))
+        con.commit()
+        con.close()
+        orig = build.connect
+        build.connect = lambda *a, **k: sqlite3.connect(db)
+        self.addCleanup(setattr, build, "connect", orig)
+        self.assertTrue(self.ct.needs_sync("partner_api"), "a sync left 'running' by Ctrl-C must resume")
+        self.assertFalse(self.ct.needs_sync("bazaarpulse"), "a fresh successful sync must not rerun")
+
+    def test_chatty_child_does_not_block_on_its_own_logs(self):
+        from control_tower import config
+        orig = config.VAR
+        config.VAR = Path(self.tmp.name)
+        self.addCleanup(setattr, config, "VAR", orig)
+        # 400 KB to stderr: an unread pipe (64 KB) would block this child forever
+        p = self.ct._spawn([sys.executable, "-c", "import sys; sys.stderr.write('x' * 400_000)"], "chatty")
+        self.ct.CHILDREN.remove(p)
+        self.assertEqual(p.wait(timeout=10), 0)
+        self.assertGreaterEqual(p.log_path.stat().st_size, 400_000)
+
+
 if __name__ == "__main__":
     unittest.main()
