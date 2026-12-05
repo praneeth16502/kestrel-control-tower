@@ -14,10 +14,14 @@ data finding with counts; [`docs/DESIGN.md`](docs/DESIGN.md) is the UI spec.
 **Requirements:** Python 3.9 or newer. **Nothing to install.** The app uses only the standard library.
 
 ```bash
-git clone <this repo> kestrel-control-tower
+git clone https://github.com/praneeth16502/kestrel-control-tower.git
 cd kestrel-control-tower
-python3 ct.py up --pack /path/to/FDE_Assignment_Pack_Kestrel_v1_1     # the unzipped assessment pack
+unzip -q ~/Downloads/FDE_Assignment_Pack_Kestrel_v1.1.zip -d ../kestrel-pack   # the assessment pack, once
+python3 ct.py up --pack ../kestrel-pack
 ```
+
+`unzip` prints "stripped absolute path spec from /" and "conversion of failed". That comes from a stray
+entry in the pack's zip; every file still extracts correctly.
 
 Then open **http://localhost:8000** in any browser. The page works offline and needs no sign-in; it
 listens on your machine only.
@@ -31,15 +35,15 @@ listens on your machine only.
 4. Switch region with the buttons at the top right, then open **Data trust** to see how the raw order lines
    become the numbers on the page.
 
-`--pack` is the folder that contains `data/`, `bazaarpulse_site/` and `partner_api/`. If you'd rather
-not pass it, copy `kestrel_ops.db` into `./data/` and run `python3 ct.py up`. The database is never
-committed (brief section 6), and it is opened read-only.
+`--pack` is wherever you unzipped the pack: the folder that contains `data/`, `bazaarpulse_site/` and
+`partner_api/`. If you'd rather not pass it, copy `kestrel_ops.db` into `./data/` and run
+`python3 ct.py up`. The database is never committed (brief section 6), and it is only ever read.
 
 What `up` does on first run:
 
 | Step | Time | Notes |
 |---|---|---|
-| Build the analytical mart from `kestrel_ops.db` | ~8 s | Writes `var/mart.db`. Re-runs only when the source DB changes (or `--rebuild`). |
+| Build the analytical mart from `kestrel_ops.db` | 10-30 s | Writes `var/mart.db`. Re-runs only when the source DB changes (or `--rebuild`). |
 | Start the BazaarPulse static site from the pack on :8080 | instant | Skipped if something is already serving it. |
 | Start the partner API from the pack on :8088 | instant | Needs `pip install fastapi uvicorn` (the pack's own dependency). If missing, `up` says so and carries on. |
 | **Dashboard is served** | | Usable immediately. The next two steps run in the background. |
@@ -61,7 +65,19 @@ python3 tests/fake_partner_api.py --pack-server /path/to/pack/partner_api/server
 python3 ct.py freight
 ```
 
+## Tests
+
+```bash
+KESTREL_DB=../kestrel-pack/data/kestrel_ops.db python3 -m unittest discover -s tests
+```
+
+18 tests, about 15 seconds. They include an independent recalculation of fill rate from the raw tables
+and the brief's nine sample questions. Without `KESTREL_DB` (or the database in `./data/`), the data tests
+are skipped and say so.
+
 ## Other commands
+
+These work once `up` (or `build`) has run once:
 
 ```bash
 python3 ct.py ask "why did fill rate drop in the West last week"      # ask from the terminal
@@ -71,15 +87,14 @@ python3 ct.py build --db PATH
 python3 ct.py scrape
 python3 ct.py freight
 python3 ct.py serve --port 8000
-python3 -m unittest discover -s tests     # 18 tests; data tests skip if the DB is absent
 ```
 
 Questions it is built for (examples, not a fixed list): rankings ("which five outlets had the lowest
 case fill last month"), breakdowns ("OTIF by region for the last complete quarter"), trends
 ("excursions per hundred chilled deliveries by month"), thresholds ("routes more than two hours late
 on more than one delivery in ten"), "why" questions, and our MRP vs the lowest shelf price. Every
-answer shows how it read the question, the definition used and the query. A question it can't map
-gets "I can't answer that yet" plus what it can answer, never a guess.
+answer says how it read the question; the definition and the query are one click away. A question it
+can't map gets "I can't answer that yet" plus what it can answer, never a guess.
 
 ## Configuration
 
@@ -107,6 +122,8 @@ control_tower/
   jobs.py, server.py       background sync + stdlib HTTP server
   static/                  HTML/CSS/JS, no CDN (design spec: docs/DESIGN.md)
 tests/                     unit tests, data tests, stdlib partner-API stand-in
+docs/                      UI spec (DESIGN.md) and the README screenshot
+DECISIONS.md, NOTES.md     one-page decisions; the full decision log behind them
 ```
 
 ## Troubleshooting
