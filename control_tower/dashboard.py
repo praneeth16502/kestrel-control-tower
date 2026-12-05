@@ -46,10 +46,12 @@ class Dashboard:
 
     # ------------------------------------------------------------------ build
     def build(self):
+        attention = self.attention()
         return {
             "header": self.header(),
+            "briefing": self.briefing(attention),
             "board": self.board_strip(),
-            "attention": self.attention(),
+            "attention": attention,
             "service": self.service(),
             "cold_chain": self.cold_chain(),
             "money": self.money(),
@@ -89,6 +91,7 @@ class Dashboard:
             sub = {"otif": f"strict OTIF 0%: no order is ever 100% complete",
                    "returns_pct": "credit notes are small next to dispatch value"}.get(key)
             tiles.append({"metric": key, "label": m.label, "value": M.fmt(cur, m.fmt), "raw": cur, "sub": sub,
+                          "spark": _safe(lambda: self._month_spark(key, "last 12 months", last=12)),
                           "vs_ly": _delta(cur, a, m), "vs_prev": _delta(cur, b, m), "better": m.better,
                           "definition": m.definition, "caveat": m.caveat})
         nex = _safe(lambda: self.q("near_expiry_value", None, q1))
@@ -242,6 +245,42 @@ class Dashboard:
                          "rows": [[d[0], d[1], d[2], f"₹{d[3]:,.2f}", f"₹{d[4]:,.0f}", f"₹{d[5]:,.2f}",
                                    f"{d[6] * 100:+.1f}%"] for d in deep]}}
 
+    def _month_spark(self, metric, caption, last=None, band=False, fmt=None):
+        """Monthly series for a small chart. Months before the order data starts are left out (partial)."""
+        start = self.con.execute("SELECT min(order_date) FROM f_line").fetchone()[0][:7]
+        rows = [r for r in self.q(metric, "month")["rows"] if str(r["key"]) >= start and r["value"] is not None]
+        if last:
+            rows = rows[-last:]
+        m = M.METRICS[metric]
+        f = fmt or {"pct": "pct", "pct_signed": "pct", "per100": "per100", "inr_per_case": "inr_case"}.get(m.fmt, "count")
+        return {"type": "line", "fmt": f, "caption": caption, "band": band,
+                "labels": [r["label"] for r in rows], "values": [r["value"] for r in rows]}
+
+    def _gap_histogram(self, rf, rp):
+        """How shelf prices spread around our MRP: 5-point bins, below MRP vs above."""
+        gaps = [r[0] for r in self.con.execute(
+            f"SELECT gap_pct FROM f_price WHERE in_stock=1 AND product_id IS NOT NULL {rf}", rp)]
+        edges = list(range(-30, 15, 5))
+        counts = [sum(1 for g in gaps if lo <= g * 100 < lo + 5) for lo in edges]
+        return {"type": "hist", "fmt": "count", "caption": "listings by gap to MRP; line is MRP",
+                "labels": [f"{lo:+d}% to {lo + 5:+d}%" for lo in edges], "values": counts,
+                "split": edges.index(0)}
+
+    def briefing(self, items):
+        """One plain sentence that says what matters, built from the ranked call-outs."""
+        words = {0: "No", 1: "One", 2: "Two", 3: "Three"}
+        n = sum(1 for i in items if i.get("kind") == "unusual")
+        parts = [f"{words.get(n, n)} unusual drop{'' if n == 1 else 's'} last week" if n else "No unusual drops last week"]
+        sysi = next((i for i in items if i.get("kind") == "systemic"), None)
+        if sysi and sysi.get("fill") is not None:
+            parts.append(f"fill is stuck at {sysi['fill'] * 100:.1f}%")
+        cold = next((i for i in items if i.get("kind") == "cold"), None)
+        if cold:
+            parts.append(f"{cold['share'] * 100:.0f}% of chilled loads went without a reefer")
+        text = ", ".join(parts[:-1]) + (", and " if len(parts) > 2 else " and ") + parts[-1] if len(parts) > 1 else parts[0]
+        return {"text": text[0].upper() + text[1:] + ".",
+                "scope": (f"{self.region_name} region, {self.lm.label}" if self.region_name else f"All regions, {self.lm.label}")}
+
     def unusual_moves(self, max_items=2):
         """Flag last week's moves that history says are rare (same test as the 'why' answers).
 
@@ -279,16 +318,20 @@ class Dashboard:
                     continue
                 k = sum(1 for d in hist if d <= delta)
                 if k <= 1:
-                    found.append((k, delta, metric, dim, key, vals[-2], vals[-1], len(hist), word))
+                    spark = {"type": "line", "fmt": "pct", "highlight": "last", "caption": "weekly, last 27 weeks",
+                             "labels": [w for w, _, _ in pts[-27:]], "values": vals[-27:]}
+                    found.append((k, delta, metric, dim, key, vals[-2], vals[-1], len(hist), word, spark))
         found.sort(key=lambda f: (f[0], f[1]))
         items = []
-        for k, delta, metric, dim, key, before, after, n, word in found[:max_items]:
+        for k, delta, metric, dim, key, before, after, n, word, spark in found[:max_items]:
             name = self.e.label(dim, key)
             code = name.split()[0]
             where = f"in the {name} region" if dim == "region" else f"at {code}"
             ask_where = where + (f" in the {self.region_name} region" if self.region_name and dim != "region" else "")
             items.append({"severity": "high", "area": "Service",
-                          "headline": f"Unusual drop: {word} {where} fell {abs(delta) * 100:.1f} pts last week",
+                          "headline": f"Unusual drop in {word} {where} last week",
+                          "impact": f"\u2212{abs(delta) * 100:.1f} pts", "impact_note": "week on week", "kind": "unusual",
+                          "spark": spark,
                           "detail": f"{before:.1%} to {after:.1%} ({lw.label}). A weekly drop this big "
                                     + ("happened once" if k == 1 else "has not happened")
                                     + f" in the previous {n} weeks, so it is not noise.",
@@ -309,6 +352,10 @@ class Dashboard:
         if months and whs:
             items.append({"severity": "high", "area": "Service",
                           "headline": f"Fill is stuck at {min(months):.1%}-{max(months):.1%} and every order line ships short",
+                          "impact": f"{tot_short:,.0f}", "impact_note": f"cases short in {lm.label}", "kind": "systemic",
+                          "spark": {**self._month_spark("case_fill", "monthly; dashed line is 100%"), "ymin": 0.7, "ymax": 1.0,
+                                    "ref": 1.0, "ref_label": "100%"},
+                          "fill": self.v("case_fill", lm),
                           "detail": f"Case fill has stayed between {min(months) * 100:.1f}% and {max(months) * 100:.1f}% "
                                     f"every month for {len(months)} months, and all warehouses are within "
                                     f"{(max(whs) - min(whs)) * 100:.1f} pts of each other in {lm.label}. The "
@@ -321,6 +368,9 @@ class Dashboard:
             reefer, routes = self.con.execute("SELECT sum(is_reefer), count(*) FROM dim_route").fetchone()
             items.append({"severity": "high", "area": "Cold chain",
                           "headline": f"{nr['total']['display']} of chilled loads went on non-reefer routes in {lm.label}",
+                          "impact": f"{nr['total']['value'] * 100:.0f}%", "impact_note": "chilled loads, no reefer",
+                          "kind": "cold", "share": nr["total"]["value"],
+                          "spark": self._month_spark("chilled_non_reefer", "monthly"),
                           "detail": f"Only {reefer} of {routes} routes are reefer. The two temperature sources disagree: "
                                     f"the vendor flag records {M.fmt(self.v('excursions', lm), 'per100')} excursions per "
                                     f"100 chilled deliveries, the sensor (> {config.CHILLED_MAX_C:g} C) "
@@ -340,6 +390,13 @@ class Dashboard:
                 items.append({"severity": "medium", "area": "Money",
                               "headline": f"{x['label']} costs {x['display']} freight per case in {lq.label} "
                                           f"vs {fp['total']['display']} {self.scope_word}",
+                              "impact": f"\u20b9{x['value']:,.0f}", "impact_note": f"per case vs \u20b9{fp['total']['value']:,.0f}",
+                              "kind": "freight",
+                              "spark": {"type": "bars", "fmt": "inr_case", "caption": "by warehouse; dashed line is average",
+                                        "labels": [r["label"].split()[0] for r in self.q("freight_per_case", "warehouse", lq, "worst")["rows"]],
+                                        "values": [r["value"] for r in self.q("freight_per_case", "warehouse", lq, "worst")["rows"]],
+                                        "highlight": "first", "ref": fp["total"]["value"]},
+
                               "detail": f"Disputed invoices are {M.fmt(disp, 'pct')} of freight value; {tc:.0%} of "
                                         "temperature-controlled billing comes from carriers that are not reefer-capable.",
                               "ask": "Freight cost per delivered case by warehouse last quarter"})
@@ -348,12 +405,15 @@ class Dashboard:
         if cn[0]:
             items.append({"severity": "medium", "area": "Money",
                           "headline": f"{M.inr(cn[1])} of credit notes raised against cancelled orders",
+                          "impact": M.inr(cn[1]), "impact_note": "credited, nothing delivered", "kind": "credit",
                           "detail": f"{cn[0]:,} approved or pending notes where nothing was delivered. Check before paying out.",
                           "ask": "credit notes on cancelled orders by category"})
         pr = self.con.execute(f"SELECT count(*), sum(above_mrp), sum(below_trade) FROM f_price WHERE product_id IS NOT NULL {rf}", rp).fetchone()
         if pr[0]:
             items.append({"severity": "medium", "area": "Price",
                           "headline": f"{pr[1]:,} shelf listings above our MRP; {pr[2]:,} below our own trade price",
+                          "impact": f"{pr[1]:,}", "impact_note": "shelf prices above MRP", "kind": "price",
+                          "spark": self._gap_histogram(rf, rp),
                           "detail": "Above MRP is a compliance issue for the retailer; below trade price suggests diversion or "
                                     "a funded promotion we can't see.",
                           "ask": "listings above mrp by retailer"})
@@ -361,6 +421,8 @@ class Dashboard:
         if dc["total"] and dc["total"]["value"]:
             items.append({"severity": "low", "area": "Master data",
                           "headline": f"{dc['total']['display']} orders in {lm.label} included discontinued SKUs",
+                          "impact": dc["total"]["display"], "impact_note": f"orders, {lm.label}", "kind": "master",
+                          "spark": self._month_spark("discontinued", "monthly", fmt="count"),
                           "detail": "Order capture is not blocking discontinued SKUs (all three source systems).",
                           "ask": "Which outlets ordered a discontinued SKU after its discontinuation date?"})
         return items

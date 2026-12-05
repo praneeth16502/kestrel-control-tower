@@ -3,63 +3,58 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kestrel Control Tower</title>
+<title>Kestrel ops briefing</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <span class="logo" aria-hidden="true">K</span>
-    <div>
-      <div class="title">Kestrel Control Tower</div>
-      <div class="sub" id="asof">Loading…</div>
-    </div>
-  </div>
-  <div class="controls">
-    <label for="region">View</label>
-    <select id="region" aria-label="Region view"><option value="">All regions</option></select>
-    <div id="syncs" class="syncs" aria-live="polite"></div>
-  </div>
+<a class="skip" href="#act">Skip to what to act on</a>
+<header class="bar">
+  <div class="mark"><span class="k" aria-hidden="true">K</span><span>Kestrel ops briefing</span></div>
+  <nav class="regions" aria-label="Region view" id="regions"></nav>
 </header>
 
 <main>
-  <section class="ask card" aria-label="Ask a question">
-    <form id="askform" autocomplete="off">
-      <input id="q" type="text" placeholder="Ask in plain English, e.g. why did fill rate drop in the West last week?" aria-label="Question">
+  <section class="hero" aria-labelledby="brief">
+    <p class="scope" id="scope">Loading the briefing</p>
+    <h1 id="brief" class="brief"></h1>
+    <form id="askform" class="ask" autocomplete="off" role="search">
+      <label for="q" class="vh">Ask a question</label>
+      <input id="q" type="text" placeholder="Ask anything, for example: why did fill rate drop in the West last week?">
       <button type="submit">Ask</button>
     </form>
-    <div id="chips" class="chips"></div>
-    <div id="answer" class="answer" hidden></div>
+    <div id="chips" class="chips" aria-label="Example questions"></div>
+    <div id="answer" class="answer" hidden aria-live="polite"></div>
   </section>
 
-  <div class="split">
-    <section class="card" aria-labelledby="att-h">
-      <h2 id="att-h">Where to look first</h2>
-      <ol id="attention" class="attention"></ol>
+  <div class="front">
+    <section id="act" aria-labelledby="act-h">
+      <h2 id="act-h">Act on these first</h2>
+      <ol id="attention" class="ledger"></ol>
     </section>
-    <section class="card" aria-labelledby="board-h">
-      <h2 id="board-h">Board view: <span id="board-period"></span></h2>
-      <p class="muted" id="board-sub"></p>
-      <div id="board" class="tiles"></div>
-    </section>
+    <aside aria-labelledby="vital-h" class="vitals">
+      <h2 id="vital-h">Vital signs, <span id="board-period"></span></h2>
+      <dl id="board"></dl>
+      <p class="note" id="board-sub"></p>
+      <div id="syncs" class="sources"></div>
+    </aside>
   </div>
 
-  <nav class="tabs" role="tablist">
+  <nav class="tabs" role="tablist" aria-label="Detail">
     <button role="tab" data-tab="service" aria-selected="true">Service</button>
-    <button role="tab" data-tab="cold">Cold chain</button>
-    <button role="tab" data-tab="money">Money</button>
-    <button role="tab" data-tab="price">Price position</button>
-    <button role="tab" data-tab="trust">Data trust</button>
+    <button role="tab" data-tab="cold" aria-selected="false">Cold chain</button>
+    <button role="tab" data-tab="money" aria-selected="false">Money</button>
+    <button role="tab" data-tab="price" aria-selected="false">Price position</button>
+    <button role="tab" data-tab="trust" aria-selected="false">Data trust</button>
   </nav>
-  <section id="tab-service" class="panel"></section>
-  <section id="tab-cold" class="panel" hidden></section>
-  <section id="tab-money" class="panel" hidden></section>
-  <section id="tab-price" class="panel" hidden></section>
-  <section id="tab-trust" class="panel" hidden></section>
+  <section id="tab-service" class="panel" role="tabpanel"></section>
+  <section id="tab-cold" class="panel" role="tabpanel" hidden></section>
+  <section id="tab-money" class="panel" role="tabpanel" hidden></section>
+  <section id="tab-price" class="panel" role="tabpanel" hidden></section>
+  <section id="tab-trust" class="panel" role="tabpanel" hidden></section>
 </main>
-<footer class="muted">Every number on this page and in the answers comes from one set of definitions (see Data trust).
-  Fictional data generated for assessment purposes.</footer>
+<footer>Every figure on this page and in the answers comes from one set of definitions; see Data trust.
+  Fictional data generated for the assessment.</footer>
 <script src="/static/app.js"></script>
 </body>
 </html>

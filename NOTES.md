@@ -128,6 +128,18 @@ Found while building (numbers from the running system):
   1. **A flaky test.** The chaos test relied on random 429s; with 5 pages there was a ~17% chance of none, so "chaos was exercised" failed intermittently (2 of 6 runs). The stand-in now injects a guaranteed 429/503 sequence first. 8/8 passes.
   2. **Silent logs.** With output redirected to a file, Python block-buffers it, so `ct.py up > log` showed nothing for minutes. stdout and stderr are now line-buffered.
   Not verifiable here: the pack's own FastAPI server, because no environment I control can install FastAPI. That one check is left for a machine with internet.
+- **D-24 Redesign: a morning shift briefing (step 5).** The first UI was a generic dashboard (navy bar, card grid, all-caps labels), and its most important content started below the fold. The redesign:
+  - **The hero is one generated sentence** stating what matters, for example: "Two unusual drops last week, fill is stuck at 84.5%, and 76% of chilled loads went without a reefer."
+  - **Below it, a ranked ledger** in which each item's **impact figure** is set large on the right, so the eye scans magnitudes first.
+  - **Vital signs** sit beside it as a quiet list.
+  - **Type:** DIN, the lettering of road and transport signage, from system fonts only (offline requirement).
+  - **Colour:** a single turmeric accent; chilli for severe items.
+  - **Regions:** a visible region switch replaces the dropdown.
+  - **Acceptance test:** briefing, the top two items and the vitals all fit in a 1366x768 first screen.
+  - **Checks:** no sideways scroll at 390px on any tab, and a two-tone focus ring that passes 3:1 contrast.
+  - **Evidence charts:** each call-out carries a small chart that proves its claim, and each vital sign has a 12-month trend line. Examples: the East line shows last week below anything in the previous 26 weeks; fill sits flat under a dashed 100% line; WH07 towers over the other warehouses; shelf prices are mostly below MRP with a red tail above it.
+  - **Honest scaling:** charts have minimum vertical spans (4 pts for percentages) so an 84-85% wiggle doesn't read as a trend, and no chart where a number says it all.
+  Spec in `docs/DESIGN.md`.
 - **D-17 Background sync.** The dashboard opens as soon as the data layer is built. Scrape and freight sync run in the background, and each panel shows its source's freshness ("synced 2 min ago", "unavailable: last good copy from ...").
 
 ## 5. Not built (deliberately)

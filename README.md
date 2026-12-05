@@ -94,7 +94,7 @@ control_tower/
   scrape.py                BazaarPulse crawler + SKU matcher
   freight.py               partner API client (retry, checkpoint, atomic publish)
   jobs.py, server.py       background sync + stdlib HTTP server
-  static/                  HTML/CSS/JS, no CDN
+  static/                  HTML/CSS/JS, no CDN (design spec: docs/DESIGN.md)
 tests/                     unit tests, data tests, stdlib partner-API stand-in
 ```
 

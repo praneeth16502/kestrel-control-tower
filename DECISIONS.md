@@ -8,8 +8,10 @@ engine, so they can't disagree. Every exclusion is stated, and a Data trust tab 
 **What I built.** `python3 ct.py up`, standard library only, so there is no install step to fail. It
 builds a read-only mart in ~8 s and serves one page:
 
-- a **Q1 board strip** (FY Q1 = Apr to Jun 2026, vs last year and the previous quarter);
-- **ranked call-outs** ("where to look first"), flagging only moves that history says are rare;
+- a **one-sentence briefing** generated from the data, read first ("Two unusual drops last week, fill is
+  stuck at 84.5%, and 76% of chilled loads went without a reefer");
+- **ranked call-outs** with their impact figures set large, flagging only moves that history says are rare;
+- **Q1 vital signs** (FY Q1 = Apr to Jun 2026, vs last year);
 - tabs for service, cold chain, money and price, plus a regional view;
 - an **ask box** that shows how it read the question, answers with numbers, and refuses rather than
   guesses. "Why" answers compare periods, give an exact short-reason bridge, and say when a move is
