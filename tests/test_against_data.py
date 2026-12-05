@@ -24,6 +24,12 @@ class AgainstData(unittest.TestCase):
     def setUpClass(cls):
         cls.mart = Path(tempfile.mkdtemp()) / "mart.db"
         build.build(SRC, cls.mart, log=lambda *a: None)
+        con = build.connect(cls.mart)
+        cls.unsynced = ask.Asker(con).ask("Freight cost per delivered case by warehouse last quarter")
+        con.close()
+        cls.synced = config.MART_DB.exists()
+        if cls.synced:  # reuse prices/freight already pulled by `ct.py up`, as a rebuild would
+            build._carry_over(config.MART_DB, cls.mart)
         cls.con = build.connect(cls.mart)
         cls.src = sqlite3.connect(f"file:{SRC}?mode=ro", uri=True)
         cls.engine = M.Engine(cls.con)
@@ -82,11 +88,48 @@ class AgainstData(unittest.TestCase):
               "why did fill rate drop in the West last week"]
         for q in qs:
             r = a.ask(q)
-            self.assertEqual(r["status"], "ok", q)
+            self.assertIn(r["status"], ("ok",) if self.synced else ("ok", "unavailable"), q)
         r = a.ask("Which five outlets had the lowest case fill rate last month?")
         self.assertEqual(len(r["rows"]), 5)
         self.assertEqual(r["interpretation"]["period"], "Jun 2026")
         self.assertEqual(a.ask("what is the weather in Mumbai")["status"], "unsupported")
+
+    def test_off_script_questions_map_to_the_right_metric(self):
+        """Regression set from the step-1 stress test: each of these was once silently misread."""
+        a = ask.Asker(self.con)
+        cases = [
+            ("What percentage of dispatch value is returned in Dairy?", "Returns as % of dispatch value", {"category": "Dairy"}),
+            ("How many credit notes are pending approval", "Credit notes (count)", {"status": "PENDING"}),
+            ("stockout shortfall by category last month", "Cases short", {"reason": "SH01_STOCKOUT"}),
+            ("How many orders were cancelled for stockouts?", "Cancelled orders", {"cancel_reason": "CR03_NO_STOCK"}),
+            ("How many deliveries were more than 2 hours late last month?", "Deliveries > 2h late", None),
+            ("Which region has the worst service?", "Case fill rate", None),
+        ]
+        if self.con.execute("SELECT count(*) FROM f_price").fetchone()[0]:
+            cases.append(("Which retailer sells below MRP the most?", "Shelf price vs our MRP (median gap)", None))
+        for q, label, flt in cases:
+            r = a.ask(q)
+            self.assertEqual(r["status"], "ok", q)
+            self.assertEqual(r["interpretation"]["metric"], label, q)
+            if flt:
+                self.assertEqual(r["interpretation"]["filters"], flt, q)
+        self.assertEqual(a.ask("fill rate trend for HORECA")["interpretation"]["breakdown"], "Month")
+        r = a.ask("Compare fill rate this quarter vs last quarter")
+        self.assertEqual(len(r["rows"]), 2)
+        r = a.ask("Show me each fill vs case fill by channel")
+        self.assertIn("Each (unit) fill rate", r["columns"])
+        # before any sync, a freight question must say so rather than show n/a
+        self.assertEqual(self.unsynced["status"], "unavailable")
+        self.assertIn("haven't been synced", self.unsynced["answer"])
+        if not self.con.execute("SELECT count(*) FROM f_freight").fetchone()[0]:
+            self.skipTest("freight not synced locally; run `python3 ct.py up` once for the full check")
+        r = a.ask("Freight cost by month")
+        self.assertNotIn("Dec 2024", [row[0] for row in r["rows"]])
+        self.assertIn("total over the period", r["answer"])
+        self.assertEqual(a.ask("Where are we losing money?")["status"], "ok")
+        self.assertIn("worst of 8 warehouses", a.ask("why is WH07 freight so expensive")["answer"])
+        # a retailer price question must stay on retailers, not be turned into outlets
+        self.assertEqual(a.ask("Which retailer sells below MRP the most?")["interpretation"]["breakdown"], "Retailer")
 
     def test_test_and_deleted_outlets_never_appear(self):
         bad = {r[0] for r in self.con.execute("SELECT outlet_id FROM dim_outlet WHERE is_test=1 OR is_deleted=1")}

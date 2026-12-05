@@ -19,7 +19,7 @@ DIMS = {
                "outlet": "f.outlet_id", "category": "f.category", "channel": "f.channel",
                "month": "f.month", "week": WEEK.format(d="f.commit_date"), "quarter": "f.fy_quarter",
                "reason": "f.short_reason", "sku": "f.product_id", "city": "f.city",
-               "source": "f.source_system", "wh_region": "f.wh_region_id"},
+               "source": "f.source_system", "wh_region": "f.wh_region_id", "cancel_reason": "f.cancel_code"},
     "f_order": {"region": "f.region_id", "warehouse": "f.warehouse_id", "route": "f.route_id",
                 "outlet": "f.outlet_id", "channel": "f.channel", "month": "f.month",
                 "week": WEEK.format(d="f.commit_date"), "quarter": "f.fy_quarter"},
@@ -46,7 +46,8 @@ DIM_LABEL = {"region": "Region", "warehouse": "Warehouse", "route": "Route", "ou
              "category": "Category", "channel": "Channel", "month": "Month", "week": "Week starting",
              "quarter": "FY quarter", "reason": "Reason", "sku": "SKU", "city": "City", "carrier": "Carrier",
              "retailer": "Retailer", "status": "Status", "disposition": "Disposition", "vendor": "Telematics vendor",
-             "source": "Source system", "variant": "Listing variant", "wh_region": "Warehouse region"}
+             "source": "Source system", "variant": "Listing variant", "wh_region": "Warehouse region",
+             "cancel_reason": "Cancellation reason"}
 
 
 @dataclass
@@ -76,7 +77,7 @@ def _m(**kw):
 METRICS = {m.key: m for m in [
     _m(key="case_fill", label="Case fill rate", fact="f_line", num="sum(f.del_cases)", den="sum(f.ord_cases)",
        where="f.in_fill=1", fmt="pct", better="high", volume="sum(f.ord_cases)", volume_unit="cases ordered",
-       synonyms=("case fill", "fill rate", "fill", "service level"),
+       synonyms=("case fill", "fill rate", "fill", "service level", "service"),
        definition="Delivered cases / ordered cases. EACH lines converted with the case pack captured at order. "
                   "Population: delivered and part-delivered orders plus orders cancelled for no stock; "
                   "excludes OPEN orders, other cancellations, test and deleted outlets. Dated by requested delivery date."),
@@ -151,7 +152,8 @@ METRICS = {m.key: m for m in [
                   "snapshot in the period, valued at current list price.",
        caveat="Batch expiry is longer than the SKU's whole shelf life on 28% of snapshot rows; treat short-life SKUs with care."),
     _m(key="freight_total", label="Freight cost", fact="f_freight", num="sum(f.total_inr)", den=None, fmt="inr",
-       better="low", volume_unit="invoices", synonyms=("freight cost", "freight spend", "freight bill", "carrier cost"),
+       better="low", volume_unit="invoices", synonyms=("freight cost", "freight spend", "freight bill", "carrier cost", "freight", "transport cost",
+                 "logistics cost", "costs us"),
        definition="Carrier invoice amount + fuel surcharge + detention, paise converted to rupees, dated by service date. "
                   "All statuses (paid, pending, disputed)."),
     _m(key="freight_disputed", label="Disputed freight share", fact="f_freight",
@@ -173,7 +175,8 @@ METRICS = {m.key: m for m in [
     _m(key="price_gap", label="Shelf price vs our MRP (median gap)", fact="f_price", num="f.gap_pct", den=None,
        agg="median", where="f.in_stock=1 AND f.product_id IS NOT NULL", fmt="pct_signed", better="high",
        volume_unit="listings", synonyms=("price gap", "price position", "competitor price", "shelf price",
-                                         "vs mrp", "against mrp", "price"),
+                                         "vs mrp", "against mrp", "price", "prices", "below mrp", "under mrp",
+                                         "discounting", "discount on shelf", "cheaper"),
        definition="Median of (retailer shelf price - Kestrel MRP) / Kestrel MRP over in-stock listings matched "
                   "to a Kestrel SKU, latest scrape. Negative = retailers sell below our MRP."),
     _m(key="above_mrp", label="Listings priced above MRP", fact="f_price", num="sum(f.above_mrp)", den="count(*)",
@@ -188,6 +191,24 @@ METRICS = {m.key: m for m in [
        num="count(DISTINCT f.order_id)", den=None, where="f.after_discontinued=1", fmt="count", better="low",
        volume="count(*)", volume_unit="order lines",
        synonyms=("discontinued",), definition="Orders containing a SKU ordered after its discontinued_date."),
+    # ---- counts, used when a question asks "how many" (the rate metric stays the governed headline)
+    _m(key="late_count", label="Deliveries > 2h late", fact="f_delivery", num="sum(f.late_2h)", den=None,
+       fmt="count", better="low", volume_unit="deliveries",
+       definition=f"Count of deliveries with delay_minutes > {config.LATE_THRESHOLD_MIN}."),
+    _m(key="excursion_count", label="Temperature excursions (count)", fact="f_delivery", num="sum(f.excursion)",
+       den=None, where="f.chilled_load=1", fmt="count", better="low", volume_unit="chilled deliveries",
+       definition="Count of chilled deliveries flagged by telematics as breaching the reefer band."),
+    _m(key="credit_note_count", label="Credit notes (count)", fact="f_return", num="count(*)", den=None,
+       fmt="count", better="low", volume_unit="credit notes",
+       definition="Number of credit notes, any status unless a status is named."),
+    _m(key="returns_value_any", label="Credit note value (any status)", fact="f_return", num="sum(f.value)", den=None,
+       fmt="inr", better="low", volume_unit="credit notes",
+       definition="Credit note value including REJECTED notes; used only when a question names a status."),
+    _m(key="cancelled_orders", label="Cancelled orders", fact="f_line", num="count(DISTINCT f.order_id)", den=None,
+       where="f.order_status='CANCELLED'", fmt="count", better="low", volume="count(*)", volume_unit="order lines",
+       synonyms=("cancelled", "canceled", "cancellation", "cancellations"),
+       definition="Orders with status CANCELLED (test and deleted outlets excluded). Reasons: CR01 credit, "
+                  "CR02 outlet closed, CR03 no stock (counted as a service failure in fill rate), CR04 duplicate."),
 ]}
 # Freight per case divides by cases from the *serving warehouse's* region, not the outlet's.
 COMPOSITE_DIM_OVERRIDE = {("delivered_cases_wh", "region"): "wh_region"}

@@ -181,8 +181,9 @@ function renderAnswer(r) {
   if (r.chart) html += lineChart(r.chart.points.map((p) => p[0]), [{ name: r.interpretation.metric, values: r.chart.points.map((p) => p[1]) }], r.chart.fmt);
   if (r.rows) html += table(r.columns, r.rows);
   (r.tables || []).forEach((t) => { html += `<h3>${esc(t.title)}</h3>${table(t.columns, t.rows)}${t.note ? `<p class="muted">${esc(t.note)}</p>` : ""}`; });
-  if (r.status === "unsupported") html += `<p class="muted">Questions I can answer today cover: ${esc((r.metrics || []).join(", "))}.</p>` +
-    `<div class="chips">${(r.suggestions || []).map((s) => `<button class="chip" data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
+  if (r.status === "unsupported") html += `<p class="muted">Questions I can answer today cover: ${esc((r.metrics || []).join(", "))}.</p>`;
+  if (r.suggestions && r.suggestions.length) html += `<p class="muted">${r.status === "unsupported" ? "Try" : "Dig into"}:</p>` +
+    `<div class="chips">${r.suggestions.map((s) => `<button class="chip" data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
   if (r.definition) html += `<details><summary>Definition</summary><p>${esc(r.definition)}</p>${r.caveat ? `<p>${esc(r.caveat)}</p>` : ""}</details>`;
   if (r.sql) html += `<details><summary>Query used</summary><pre>${esc(r.sql)}</pre></details>`;
   el.innerHTML = html;

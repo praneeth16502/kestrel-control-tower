@@ -93,6 +93,19 @@ Found while building (numbers from the running system):
 - **D-16 Scrape politely, scrape less.** robots.txt is honoured, including `Crawl-delay: 1`. Today's gap only needs listing pages (66 pages, ~1 minute). Detail pages (1,137 at 1/s, ~19 minutes) are an optional `--with-history` flag.
 - **D-18 Region scoping.** Service, returns and OTIF use the outlet's region (what a regional manager owns). Inventory and freight use the warehouse's region. Price uses the city's region. East and Central have no BazaarPulse city, and the page says so.
 - **D-19 Rankings ignore tiny populations** (e.g. outlets with under 200 cases in the month), and the answer states how many were ignored. Otherwise one 3-case order tops every "worst" list.
+- **D-20 Hardening the ask box (step 1 of refinement).** I stress-tested it with 38 off-script questions phrased the way a reviewer would. None crashed, but 9 were *silently misread* (worse than refusing) and 5 were refused needlessly. Fixes:
+  - "how many" now maps to count metrics;
+  - "% returned" maps to returns %;
+  - status words (pending/approved/rejected) and reason words (stockout/damage/...) become filters;
+  - "trend / month over month" means by month;
+  - "compare / vs / YoY" compares two periods, with a noise check;
+  - "this quarter vs last quarter" uses the latest complete quarter, with a note;
+  - "case vs each fill" shows both side by side;
+  - vague questions ("where are we losing money") return the ranked call-outs;
+  - "why is X so high" explains the level against peers (e.g. WH07: 12.8% of freight cost for 8.3% of cases, worse in 6 of 6 months), not a change over time;
+  - month trends drop partial edge months;
+  - a question on an unsynced source says so instead of "n/a".
+  All of these are now regression tests. 38/38 stress questions and 9/9 sample questions answer.
 - **D-17 Background sync.** The dashboard opens as soon as the data layer is built. Scrape and freight sync run in the background, and each panel shows its source's freshness ("synced 2 min ago", "unavailable: last good copy from ...").
 
 ## 5. Not built (deliberately)
