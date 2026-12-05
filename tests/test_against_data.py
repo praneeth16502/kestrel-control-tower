@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from control_tower import ask, build, config, metrics as M, periods as P  # noqa: E402
+from control_tower import ask, build, config, dashboard, metrics as M, periods as P  # noqa: E402
 
 SRC = config.SOURCE_DB
 
@@ -150,6 +150,26 @@ class AgainstData(unittest.TestCase):
                       "competitor price in Mumbai?")
             self.assertEqual(len(r["rows"]), 20)
             self.assertIn("Status", r["columns"])
+
+    def test_alerts_only_for_rare_moves_and_no_site_blame_for_flat_fill(self):
+        """Step 3: the front page must not call out a 'worst' site that is within noise."""
+        items = dashboard.Dashboard(self.con).attention()
+        heads = " | ".join(i["headline"] for i in items)
+        self.assertNotIn("has the lowest case fill", heads)       # the old noisy alert is gone
+        self.assertIn("every order line ships short", heads)
+        for i in items:
+            if i["headline"].startswith("Unusual drop"):
+                self.assertRegex(i["detail"], r"(happened once|has not happened) in the previous \d+ weeks")
+                self.assertEqual(ask.Asker(self.con).ask(i["ask"])["status"], "ok", i["ask"])
+
+    def test_why_names_a_place_only_when_it_explains_enough(self):
+        a = ask.Asker(self.con)
+        r = a.ask("why did on-time delivery drop in the East region last week")
+        self.assertNotIn("(none)", r["answer"])
+        m = __import__("re").search(r"fell ([\d.]+) pts \(", r["answer"])
+        total = float(m.group(1))
+        for eff in __import__("re").findall(r"([\d.]+) pts of the total move", r["answer"]):
+            self.assertGreaterEqual(float(eff), 0.25 * total)
 
     def test_test_and_deleted_outlets_never_appear(self):
         bad = {r[0] for r in self.con.execute("SELECT outlet_id FROM dim_outlet WHERE is_test=1 OR is_deleted=1")}

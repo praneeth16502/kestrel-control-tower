@@ -152,7 +152,7 @@ def cmd_scrape(args):
     from control_tower import build, scrape
     if args.site:
         config.SITE_URL = args.site
-    scrape.run(build.connect(), with_history=args.with_history)
+    scrape.run(build.connect())
 
 
 def cmd_freight(args):
@@ -224,7 +224,6 @@ def main():
 
     p = sub.add_parser("scrape", help="scrape BazaarPulse now")
     p.add_argument("--site", help=f"site URL (default {config.SITE_URL})")
-    p.add_argument("--with-history", action="store_true", help="also fetch 1,137 detail pages (~19 min at Crawl-delay 1)")
     p.set_defaults(fn=cmd_scrape)
 
     p = sub.add_parser("freight", help="pull freight invoices from the partner API now")

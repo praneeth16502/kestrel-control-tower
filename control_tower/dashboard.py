@@ -86,11 +86,15 @@ class Dashboard:
                               "definition": "Freight invoices have not been pulled from the partner API yet."})
                 continue
             cur, a, b = self.v(key, q1), self.v(key, ly), self.v(key, prev)
-            tiles.append({"metric": key, "label": m.label, "value": M.fmt(cur, m.fmt), "raw": cur,
+            sub = {"otif": f"strict OTIF 0%: no order is ever 100% complete",
+                   "returns_pct": "credit notes are small next to dispatch value"}.get(key)
+            tiles.append({"metric": key, "label": m.label, "value": M.fmt(cur, m.fmt), "raw": cur, "sub": sub,
                           "vs_ly": _delta(cur, a, m), "vs_prev": _delta(cur, b, m), "better": m.better,
                           "definition": m.definition, "caveat": m.caveat})
         nex = _safe(lambda: self.q("near_expiry_value", None, q1))
+        beyond = self.con.execute("SELECT avg(expiry_beyond_life) FROM f_inventory").fetchone()[0] or 0
         tiles.append({"metric": "near_expiry_value", "label": "Near-expiry stock (end of quarter)",
+                      "sub": f"treat with care: {beyond:.0%} of batches show expiry beyond shelf life",
                       "value": nex["total"]["display"] if nex and nex["total"] else "n/a",
                       "definition": M.METRICS["near_expiry_value"].definition, "better": "low"})
         return {"period": q1.label, "vs_ly": ly.label, "vs_prev": prev.label, "tiles": tiles}
@@ -105,7 +109,8 @@ class Dashboard:
             otif = {} if dim == "outlet" else {x["key"]: x for x in _safe(lambda: self.q("otif", dim, self.lm), {"rows": []})["rows"]}
             rows = [[x["label"], x["display"], each.get(x["key"], {}).get("display", "-"),
                      otif.get(x["key"], {}).get("display", "-"), f"{x['volume']:,.0f}"] for x in r["rows"]]
-            out["tables"].append({"title": f"Worst {M.DIM_LABEL[dim].lower()}s by case fill",
+            serving = f" serving {self.region_name} outlets" if self.region_name and dim in ("warehouse", "route") else ""
+            out["tables"].append({"title": f"Worst {M.DIM_LABEL[dim].lower()}s{serving} by case fill",
                                   "columns": [M.DIM_LABEL[dim], "Case fill", "Each fill", "OTIF", "Cases ordered"],
                                   "rows": rows, "ask": f"Which {dim}s had the lowest case fill rate last month?",
                                   "note": (f"Ignores {r['dropped_small']} with under {r['min_volume']:,.0f} cases ordered"
@@ -237,40 +242,96 @@ class Dashboard:
                          "rows": [[d[0], d[1], d[2], f"₹{d[3]:,.2f}", f"₹{d[4]:,.0f}", f"₹{d[5]:,.2f}",
                                    f"{d[6] * 100:+.1f}%"] for d in deep]}}
 
+    def unusual_moves(self, max_items=2):
+        """Flag last week's moves that history says are rare (same test as the 'why' answers).
+
+        A move is unusual when a change at least this bad happened in no more than 1 of the
+        previous 26 weeks. Only bad-direction moves on meaningful volume are flagged.
+        """
+        lw = P.last_week(self.as_of)
+        start = self.con.execute("SELECT min(order_date) FROM f_line").fetchone()[0]
+        week = M.WEEK.format(d="commit_date")
+        rf, rp = ("AND region_id = ?", [self.f["region"]]) if self.f else ("", [])
+        specs = [
+            ("case_fill", "region", f"SELECT region_id, {week}, sum(del_cases), sum(ord_cases) FROM f_line "
+             f"WHERE in_fill=1 {rf} GROUP BY 1, 2", "fill rate", "high", 1500),
+            ("case_fill", "warehouse", f"SELECT warehouse_id, {week}, sum(del_cases), sum(ord_cases) FROM f_line "
+             f"WHERE in_fill=1 {rf} GROUP BY 1, 2", "fill rate", "high", 1500),
+            ("on_time", "region", f"SELECT region_id, {week}, sum(on_time), count(*) FROM f_delivery "
+             f"WHERE 1=1 {rf} GROUP BY 1, 2", "on-time delivery", "high", 150),
+        ]
+        found = []
+        for metric, dim, sql, word, better, min_vol in specs:
+            if dim == "region" and self.f:
+                continue
+            series = {}
+            for key, wk, num, den in self.con.execute(sql, rp):
+                if wk >= start and wk <= lw.start.isoformat() and den:
+                    series.setdefault(key, []).append((wk, num / den, den))
+            for key, pts in series.items():
+                pts.sort()
+                if len(pts) < 10 or pts[-1][0] != lw.start.isoformat() or pts[-1][2] < min_vol:
+                    continue
+                vals = [v for _, v, _ in pts]
+                delta = vals[-1] - vals[-2]
+                hist = [b - a for a, b in zip(vals[-28:-2], vals[-27:-1])]
+                if not hist or (delta >= 0) == (better == "high"):
+                    continue
+                k = sum(1 for d in hist if d <= delta)
+                if k <= 1:
+                    found.append((k, delta, metric, dim, key, vals[-2], vals[-1], len(hist), word))
+        found.sort(key=lambda f: (f[0], f[1]))
+        items = []
+        for k, delta, metric, dim, key, before, after, n, word in found[:max_items]:
+            name = self.e.label(dim, key)
+            code = name.split()[0]
+            where = f"in the {name} region" if dim == "region" else f"at {code}"
+            ask_where = where + (f" in the {self.region_name} region" if self.region_name and dim != "region" else "")
+            items.append({"severity": "high", "area": "Service",
+                          "headline": f"Unusual drop: {word} {where} fell {abs(delta) * 100:.1f} pts last week",
+                          "detail": f"{before:.1%} to {after:.1%} ({lw.label}). A weekly drop this big "
+                                    + ("happened once" if k == 1 else "has not happened")
+                                    + f" in the previous {n} weeks, so it is not noise.",
+                          "ask": f"why did {word} drop {ask_where} last week"})
+        return items
+
     def attention(self):
         """Ranked call-outs: the first thing Divya reads."""
         items = []
         lm, lq = self.lm, self.lq
-        wh = self.q("case_fill", "warehouse", lm, "worst", 1)
-        if wh["rows"]:
-            x, tot = wh["rows"][0], wh["total"]
-            prev = self.v("case_fill", lm.previous(), {"warehouse": x["key"]})
+        items += self.unusual_moves()
+        # The shortfall is company-wide, not a site problem: say so with the numbers that prove it.
+        months = [x["value"] for x in self.q("case_fill", "month")["rows"]]
+        whs = [x["value"] for x in self.q("case_fill", "warehouse", lm)["rows"]]
+        reasons = self.q("short_cases", "reason", lm)["rows"]
+        tot_short = sum(r["value"] for r in reasons) or 1
+        shares = sorted(r["value"] / tot_short for r in reasons)
+        if months and whs:
             items.append({"severity": "high", "area": "Service",
-                          "headline": f"{x['label']} has the lowest case fill in {lm.label}: {x['display']}",
-                          "detail": f"{self.scope_word.capitalize()}: {tot['display']}; this warehouse was "
-                                    f"{M.fmt(prev, 'pct')} the month before.",
-                          "ask": f"Why did fill rate drop at {x['label'].split()[0]} last month?"})
-        sr = self.q("short_cases", "reason", lm, "worst", 2)
-        if sr["rows"]:
-            tot_short = sum(r["value"] for r in self.q("short_cases", "reason", lm)["rows"]) or 1
-            items.append({"severity": "high", "area": "Service",
-                          "headline": f"Every order line is short-shipped; {sr['rows'][0]['label']} is the largest cause",
-                          "detail": f"{sr['rows'][0]['label']} {sr['rows'][0]['value'] / tot_short:.0%} and {sr['rows'][1]['label']} "
-                                    f"{sr['rows'][1]['value'] / tot_short:.0%} of {tot_short:,.0f} cases short in {lm.label}. "
-                                    "Strict OTIF is 0%; OTIF shown uses a 95% in-full tolerance.",
-                          "ask": "short cases by reason last month"})
+                          "headline": f"Fill is stuck at {min(months):.1%}-{max(months):.1%} and every order line ships short",
+                          "detail": f"Case fill has stayed between {min(months) * 100:.1f}% and {max(months) * 100:.1f}% "
+                                    f"every month for {len(months)} months, and all warehouses are within "
+                                    f"{(max(whs) - min(whs)) * 100:.1f} pts of each other in {lm.label}. The "
+                                    f"{tot_short:,.0f} cases short split evenly across {len(reasons)} reasons "
+                                    f"({shares[0]:.0%}-{shares[-1]:.0%} each). This is how orders are promised and "
+                                    f"allocated, not one bad site. Strict OTIF is 0%.",
+                          "ask": "why did fill rate drop last month"})
         nr = self.q("chilled_non_reefer", None, lm)
         if nr["total"]:
             reefer, routes = self.con.execute("SELECT sum(is_reefer), count(*) FROM dim_route").fetchone()
             items.append({"severity": "high", "area": "Cold chain",
                           "headline": f"{nr['total']['display']} of chilled loads went on non-reefer routes in {lm.label}",
-                          "detail": f"Only {reefer} of {routes} routes are reefer. Excursion flags under-report this risk: "
-                                    "the vendor flag does not track the temperature sensor.",
+                          "detail": f"Only {reefer} of {routes} routes are reefer. The two temperature sources disagree: "
+                                    f"the vendor flag records {M.fmt(self.v('excursions', lm), 'per100')} excursions per "
+                                    f"100 chilled deliveries, the sensor (> {config.CHILLED_MAX_C:g} C) "
+                                    f"{M.fmt(self.v('sensor_breaches', lm), 'per100')}. Which one is right is a question "
+                                    "for the telematics vendor.",
                           "ask": "chilled loads on non-reefer routes by warehouse last month"})
         has_freight = self.con.execute("SELECT count(*) FROM f_freight").fetchone()[0] > 0
         if has_freight:
             fp = self.q("freight_per_case", "warehouse", lq, "worst", 1)
-            if fp["rows"]:
+            # only an alert if the worst warehouse is materially above average, not 5% above
+            if fp["rows"] and fp["total"] and fp["rows"][0]["value"] >= 1.15 * fp["total"]["value"]:
                 x = fp["rows"][0]
                 disp = self.v("freight_disputed", lq)
                 tc = self.con.execute("""SELECT sum(temperature_controlled AND NOT carrier_reefer_capable)*1.0 /
@@ -288,7 +349,7 @@ class Dashboard:
             items.append({"severity": "medium", "area": "Money",
                           "headline": f"{M.inr(cn[1])} of credit notes raised against cancelled orders",
                           "detail": f"{cn[0]:,} approved or pending notes where nothing was delivered. Check before paying out.",
-                          "ask": "returns by status"})
+                          "ask": "credit notes on cancelled orders by category"})
         pr = self.con.execute(f"SELECT count(*), sum(above_mrp), sum(below_trade) FROM f_price WHERE product_id IS NOT NULL {rf}", rp).fetchone()
         if pr[0]:
             items.append({"severity": "medium", "area": "Price",
@@ -309,6 +370,8 @@ def _delta(cur, base, m):
     if cur is None or base is None:
         return None
     d = cur - base
+    if m.fmt in ("pct", "pct_signed") and abs(d) < 0.00005:
+        return {"text": "no change", "good": None}
     good = (d > 0) == (m.better == "high") if d else None
     if m.fmt in ("pct", "pct_signed"):
         txt = f"{d * 100:+.{1 if abs(d) >= 0.001 else 2}f} pts"

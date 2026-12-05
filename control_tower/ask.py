@@ -617,9 +617,9 @@ class Asker:
             k = sum(1 for d in diffs if (d <= delta if delta < 0 else d >= delta))
             n = len(diffs)
             normal = k / n >= 0.10
+            freq = f"never happened in the last {n} {gran}s" if k == 0 else f"happened in {k} of the last {n} {gran}s"
             head = (("Within normal swing. " if normal else "Unusual move. ") + head +
-                    f" A {gran}-on-{gran} {'drop' if delta < 0 else 'rise'} at least this big happened in {k} of the "
-                    f"last {n} {gran}s" + (", so treat what follows as description, not a root cause."
+                    f" A {gran}-on-{gran} {'drop' if delta < 0 else 'rise'} at least this big {freq}" + (", so treat what follows as description, not a root cause."
                                           if normal else ", so it is worth acting on."))
         lines.append(head)
         q_low = p["text"].lower()
@@ -645,6 +645,8 @@ class Asker:
         for dim in ("warehouse", "category", "route", "channel", "carrier", "reason"):
             if dim in f or dim not in M.DIMS[m.fact] or (dim == "reason" and m.key in ("case_fill", "each_fill")):
                 continue
+            if dim == "reason" and m.fact == "f_delivery":
+                continue  # failure codes exist only for >2h-late deliveries: circular for a lateness question
             if m.composite and m.dims and dim not in m.dims:
                 continue
             t = self._contrib(m, f, period, prev, dim, delta)
@@ -652,8 +654,15 @@ class Asker:
                 tables.append(t)
                 if t.get("top"):
                     seg.append(t["top"])
+        named = sorted((s_ for s_ in seg if abs(s_["effect"]) >= 0.25 * abs(delta)), key=lambda s_: -abs(s_["effect"]))
+        if named:
+            lines.append("Where it happened: " + "; ".join(s_["text"] for s_ in named[:2]) + ".")
+        elif seg:
+            lines.append("No single warehouse, category or route explains more than a quarter of the move; it is "
+                         "spread thinly, which points to something common to all of them (planning, a system, "
+                         "or small volumes) rather than one place.")
+        seg = named
         if seg:
-            lines.append("Where it happened: " + "; ".join(s_["text"] for s_ in seg[:2]) + ".")
             first = seg[0]
             if m.key in ("case_fill", "each_fill") and first["dim"] == "warehouse":
                 suggestions.append(f"stockout shortfall by category at {first['code']} {period_phrase(period, self.as_of)}")
@@ -707,7 +716,7 @@ class Asker:
             out["note"] = f"{skipped} {label.lower()}(s) with under {floor:,.0f} {unit} in either period left out."
         eff, x, y = top[0]
         if (eff < 0) == (delta < 0) and eff != 0:
-            out["top"] = {"dim": dim, "code": str(x["label"]).split()[0],
+            out["top"] = {"dim": dim, "code": str(x["label"]).split()[0], "effect": eff,
                           "text": f"{x['label']} fell from {y['display']} to {x['display']}, "
                                   f"{_pts(abs(eff), m.fmt, signed=False)} of the total move"
                           if (x["value"] < y["value"]) else

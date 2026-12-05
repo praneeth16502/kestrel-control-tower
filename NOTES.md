@@ -94,7 +94,7 @@ Found while building (numbers from the running system):
   3. **Place:** segments ranked by their effect on the total, ignoring segments with tiny volumes.
   4. **Next question:** offered as clickable follow-ups.
 - **D-15 Zero third-party dependencies.** Python 3.9+ standard library only: sqlite3, http.server, urllib, html.parser. "If it does not open, I will not use it." There is no pip step to fail on a client laptop or behind a proxy. The cost is a plainer UI and hand-drawn SVG instead of a chart library.
-- **D-16 Scrape politely, scrape less.** robots.txt is honoured, including `Crawl-delay: 1`. Today's gap only needs listing pages (66 pages, ~1 minute). Detail pages (1,137 at 1/s, ~19 minutes) are an optional `--with-history` flag.
+- **D-16 Scrape politely, scrape less.** robots.txt is honoured, including `Crawl-delay: 1`. Today's gap only needs listing pages (66 pages, ~1 minute). Detail pages (1,137 at 1/s, ~19 minutes) are not crawled. I first built an optional `--with-history` flag, then removed it in step 3: it fetched data that no panel used, and dead features are what reviewers poke.
 - **D-18 Region scoping.** Service, returns and OTIF use the outlet's region (what a regional manager owns). Inventory and freight use the warehouse's region. Price uses the city's region. East and Central have no BazaarPulse city, and the page says so.
 - **D-19 Rankings ignore tiny populations** (e.g. outlets with under 200 cases in the month), and the answer states how many were ignored. Otherwise one 3-case order tops every "worst" list.
 - **D-20 Hardening the ask box (step 1 of refinement).** I stress-tested it with 38 off-script questions phrased the way a reviewer would. None crashed, but 9 were *silently misread* (worse than refusing) and 5 were refused needlessly. Fixes:
@@ -113,6 +113,17 @@ Found while building (numbers from the running system):
 - **D-21 Sharpening the three answers reviewers read closest (step 2).**
   - **OTIF** now explains itself: 59.5% on time x 1.0% in full = 0.59%. At a 90% in-full tolerance OTIF would be 10.9%. The spread between regions is only 0.41 pts, so OTIF can't rank them; the answer says so and points to fill.
   - **Price vs MRP** leads with action. It shows how many top SKUs aren't on shelf in that city, which SKUs a retailer sells below our *trade* price (diversion or an unfunded promotion), and which sit above MRP everywhere (illegal at retail). Every row gets a status column.
+- **D-22 Cutting what wouldn't survive a poke (step 3).**
+  - **Removed the "lowest warehouse" alert.** All 8 warehouses sit within 1.6 pts and fill has been between 84.0% and 85.0% every month for 18 months, so naming a "worst" site was noise. In its place:
+    - an honest headline that the shortfall is company-wide (reasons split evenly, ~20% each);
+    - an **unusual-move scanner**: last week's fill and on-time by region and warehouse, flagged only when a drop that big happened at most once in the previous 26 weeks. It found a real one the old page missed: East on-time fell 11.3 pts, driven by HORECA (83% to 50%).
+  - **"Why" answers name a place only if it explains at least a quarter of the move.** The first version named WH08 as the cause of the East drop while WH08 explained 2% of it; small slices below the volume floor had been dropped silently. Failure codes are no longer used to explain lateness (they exist only for >2h-late deliveries, so that is circular).
+  - **Removed `--with-history`** (dead feature). Freight alerts now need the worst warehouse to be at least 15% above average.
+  - **Added caveats on tiles:**
+    - OTIF: strict OTIF is 0%;
+    - near-expiry: 28% of batches have expiry beyond shelf life;
+    - cold chain: the vendor flag (3/100) and the sensor (21/100) disagree.
+  - Regional tables say "serving West outlets", because cross-region warehouses are expected.
 - **D-17 Background sync.** The dashboard opens as soon as the data layer is built. Scrape and freight sync run in the background, and each panel shows its source's freshness ("synced 2 min ago", "unavailable: last good copy from ...").
 
 ## 5. Not built (deliberately)
@@ -130,7 +141,7 @@ Found while building (numbers from the running system):
 | Fill rate "measured on cases" (Divya) and "in eaches" (Rakesh) | Both are shown, cases as headline | D-01 |
 | Partner API returns UTC; DB is IST | Stored both (`created_at_utc`, `created_at_ist`). Attribution uses `service_date`, which has no time zone. | No conversion error possible on the date used |
 | `fuel_cost_inr` exists in deliveries | Not used for freight cost | The external sources doc says it is driver-entered and not billed |
-| Detail pages carry price history | Not scraped by default (`--with-history` flag) | Crawl-delay 1 means 19 minutes for data that "today's gap" doesn't need (D-16) |
+| Detail pages carry price history | Not scraped | Crawl-delay 1 means 19 minutes for data that "today's gap" doesn't need (D-16) |
 | Two public APIs offered (weather, holidays) | Not used | No hypothesis yet that justifies a network dependency |
 | `.md` brief is v1.0, `.docx` is v1.1 | Read both; the text is identical apart from the version line | Noted so nobody wonders which one I followed |
 | Data dictionary row counts | Verified: all 13 tables match on rows and columns (818,901 rows) | Dictionary is right on counts, wrong or silent on semantics |

@@ -112,12 +112,7 @@ def parse_listing_page(text):
     return page_no, pages, cards, rejects
 
 
-def parse_detail_page(text):
-    return [(d, float(p)) for d, p in
-            re.findall(r"<td>(\d{4}-\d{2}-\d{2})</td><td>&#8377;([\d.]+)</td>", text)]
-
-
-def crawl(base_url, with_history=False, log=print, min_delay=None):
+def crawl(base_url, log=print, min_delay=None):
     f = Fetcher(base_url, log=log, min_delay=min_delay)
     log(f"  robots.txt read; crawl delay {f.delay:.1f}s")
     status, sitemap = f.get("/sitemap.txt")
@@ -165,15 +160,9 @@ def crawl(base_url, with_history=False, log=print, min_delay=None):
             if not ok:
                 problems.append(f"{city}: page {n} of {pages} unreachable")
         log(f"  {city}: {len(seen_pages)}/{pages} pages, {sum(1 for v in listings.values() if v['city']==city)} listings")
-    history = []
-    if with_history:
-        for lid in sorted(listings):
-            status, t = f.get(f"/product/{lid}.html")
-            if not t:
-                problems.append(f"product {lid}: HTTP {status}")
-                continue
-            history += [(lid, d, p) for d, p in parse_detail_page(t)]
-    return dict(listings=listings, rejects=rejects, problems=problems, notes=notes, history=history,
+    # Detail pages (price history) are deliberately not crawled: 1,137 pages at Crawl-delay 1 is ~19 minutes
+    # for data no panel uses. See NOTES.md D-16.
+    return dict(listings=listings, rejects=rejects, problems=problems, notes=notes,
                 requests=f.requests, robots_skipped=f.skipped_by_robots)
 
 
@@ -238,18 +227,15 @@ def store(con, result):
     with con:
         con.execute("DELETE FROM f_price")
         con.executemany(f"INSERT INTO f_price VALUES ({','.join('?' * 22)})", rows)
-        if result["history"]:
-            con.execute("DELETE FROM price_history")
-            con.executemany("INSERT OR REPLACE INTO price_history VALUES (?,?,?)", result["history"])
     return len(rows), unmatched
 
 
-def run(con, base_url=None, with_history=False, log=print):
+def run(con, base_url=None, log=print):
     from .jobs import record_status
     base_url = base_url or config.SITE_URL
     record_status(con, "bazaarpulse", "running", message=f"crawling {base_url}")
     try:
-        result = crawl(base_url, with_history=with_history, log=log)
+        result = crawl(base_url, log=log)
         n, unmatched = store(con, result)
         msg = (f"{n} listings from {result['requests']} requests; {len(unmatched)} unmatched; "
                f"{len(result['rejects'])} unparseable cards; {len(result['problems'])} unreachable pages; "

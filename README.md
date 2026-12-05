@@ -57,10 +57,10 @@ python3 ct.py ask "why did fill rate drop in the West last week"      # ask from
 python3 ct.py ask --region South "worst routes for OTIF last quarter"  # as a regional manager
 python3 ct.py check          # data-quality findings, reconciliation, sync status
 python3 ct.py build --db PATH
-python3 ct.py scrape [--with-history]     # history = 1,137 detail pages, ~19 min at the crawl delay
+python3 ct.py scrape
 python3 ct.py freight
 python3 ct.py serve --port 8000
-python3 -m unittest discover -s tests     # 14 tests; data tests skip if the DB is absent
+python3 -m unittest discover -s tests     # 18 tests; data tests skip if the DB is absent
 ```
 
 Questions it is built for (examples, not a fixed list): rankings ("which five outlets had the lowest

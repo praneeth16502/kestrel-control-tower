@@ -30,9 +30,6 @@ CREATE TABLE IF NOT EXISTS f_price (
   sku_code TEXT, match_method TEXT, our_mrp REAL, our_list_price REAL,
   gap_pct REAL, above_mrp INTEGER, below_trade INTEGER, source_url TEXT,
   scraped_at TEXT);
-CREATE TABLE IF NOT EXISTS price_history (
-  listing_id INTEGER, observed_on TEXT, price REAL,
-  PRIMARY KEY (listing_id, observed_on));
 CREATE TABLE IF NOT EXISTS sync_status (
   source TEXT PRIMARY KEY, state TEXT, started_at TEXT, finished_at TEXT,
   last_success_at TEXT, rows INTEGER, message TEXT);
@@ -273,7 +270,7 @@ def build(source_db=None, mart_db=None, log=print):
 def _carry_over(old_path, new_path):
     con = sqlite3.connect(str(new_path), uri=True)
     con.execute("ATTACH DATABASE ? AS old", (ro_uri(old_path),))
-    for table in ("f_freight", "freight_carriers", "f_price", "price_history", "sync_status"):
+    for table in ("f_freight", "freight_carriers", "f_price", "sync_status"):
         try:
             con.execute(f"INSERT OR REPLACE INTO {table} SELECT * FROM old.{table}")
         except sqlite3.Error:

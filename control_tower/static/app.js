@@ -114,7 +114,7 @@ function renderBoard(b) {
   $("#board").innerHTML = b.tiles.map((t) => {
     const d = (x, lbl) => x ? `<div class="d ${x.good === true ? "good" : x.good === false ? "bad" : ""}">${esc(x.text)} vs ${lbl}</div>` : "";
     return `<div class="tile" title="${esc(t.definition + (t.caveat ? " " + t.caveat : ""))}"><div class="l">${esc(t.label)}</div>
-      <div class="v">${esc(t.value)}</div>${d(t.vs_ly, "LY")}${d(t.vs_prev, "prev Q")}</div>`;
+      <div class="v">${esc(t.value)}</div>${d(t.vs_ly, "LY")}${d(t.vs_prev, "prev Q")}${t.sub ? `<div class="d muted">${esc(t.sub)}</div>` : ""}</div>`;
   }).join("");
 }
 

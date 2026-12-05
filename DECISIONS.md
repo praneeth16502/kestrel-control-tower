@@ -9,14 +9,14 @@ engine, so they can't disagree. Every exclusion is stated, and a Data trust tab 
 builds a read-only mart in ~8 s and serves one page:
 
 - a **Q1 board strip** (FY Q1 = Apr to Jun 2026, vs last year and the previous quarter);
-- **ranked call-outs** ("where to look first");
+- **ranked call-outs** ("where to look first"), flagging only moves that history says are rare;
 - tabs for service, cold chain, money and price, plus a regional view;
 - an **ask box** that shows how it read the question, answers with numbers, and refuses rather than
   guesses. "Why" answers compare periods, give an exact short-reason bridge, and say when a move is
   within normal variation.
 
 Prices are scraped politely (robots + crawl delay); freight is pulled with retries, a checkpoint
-and an all-or-nothing publish. 14 tests include an independent recompute of fill.
+and an all-or-nothing publish. 18 tests include an independent recompute of fill.
 
 **Where the brief contradicts itself, and what I assumed.**
 

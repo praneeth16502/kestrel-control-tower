@@ -198,6 +198,11 @@ METRICS = {m.key: m for m in [
        num="count(DISTINCT f.order_id)", den=None, where="f.after_discontinued=1", fmt="count", better="low",
        volume="count(*)", volume_unit="order lines",
        synonyms=("discontinued",), definition="Orders containing a SKU ordered after its discontinued_date."),
+    _m(key="returns_on_cancelled", label="Credit notes on cancelled orders", fact="f_return", num="sum(f.value)",
+       den=None, where="f.counted=1 AND f.on_cancelled_order=1", fmt="inr", better="low", volume_unit="credit notes",
+       synonyms=("credit notes on cancelled orders", "credit notes against cancelled", "returns on cancelled orders",
+                 "credit notes on cancelled"),
+       definition="Approved or pending credit notes raised on orders that were CANCELLED, i.e. nothing was delivered."),
     # ---- counts, used when a question asks "how many" (the rate metric stays the governed headline)
     _m(key="late_count", label="Deliveries > 2h late", fact="f_delivery", num="sum(f.late_2h)", den=None,
        fmt="count", better="low", volume_unit="deliveries",
